@@ -93,4 +93,5 @@ Notes for whoever edits it:
 - The door, from outside: without the cookie, `/`, `/login`, an API call, `/favicon.svg` and a wrong entry path all got the same `404 not found`, byte for byte. The entry address answered with a redirect to `/login` and an `HttpOnly`, `Secure` cookie; with it, the pages, the API and the files answered.
 - The receiver, from outside: `/`, `/alerts`, `/health` and a wrong path answered `404 not found`; at its address `/health` answered `200` and a `GET` `405`.
 - The one exception is `/robots.txt`: this zone serves a robots.txt of Cloudflare's own, and a stranger gets that from both hostnames instead of `not found`. See [the sign-in address](deploying.md#the-sign-in-address).
-- **Not checked**: the free plan (the CPU time a sign-in needs), the sign-in rate limiter, the daily clean-up, a second deployment (`deploy.<name>.env`), and email notifications.
+- Email notifications, turned on in that deployment: a test alert sent to the deployed receiver arrived as an email.
+- **Not checked**: the free plan (the CPU time a sign-in needs), the sign-in rate limiter, the daily clean-up, a second deployment (`deploy.<name>.env`), and an email that Email Service refuses.

@@ -4,6 +4,10 @@ Notable changes in each version. A version is a tag on `main`, such as `v0.1.0`,
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-01
+
+Email notifications, and a deployment is named on every command, hence 0.3.0: `make deploy DEPLOY=first` where `make deploy` was, and `deploy.local.env` becomes `deploy.first.env`. To update: `git pull`, `mv deploy.local.env deploy.first.env`, `make deploy DEPLOY=first`. The deployed Workers behave as in 0.2.0 until notifications are turned on.
+
 ### Added
 
 - Email notifications, off until a deployment turns them on with `NOTIFY_FROM` and `NOTIFY_TO` in its file. An email goes out within seconds of an alert, and after that at most one a minute, with the number of alerts from each instance and rule and links to them, never what the requests held. Cloudflare's Email Service sends them to an address verified in the account. The receiver rings a doorbell on a queue after it stores an alert, the UI Worker sends the email, and a timer every minute catches what a doorbell missed. See [docs/deploying.md](docs/deploying.md#email-notifications).
@@ -75,7 +79,8 @@ The first numbered release.
 - **More than one deployment in an account**, each from an env file of its own.
 - **Retention.** Alerts are kept 365 days by default; `RETENTION_DAYS` changes it.
 
-[Unreleased]: https://github.com/guanting112/httpdog-house/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/guanting112/httpdog-house/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/guanting112/httpdog-house/releases/tag/v0.3.0
 [0.2.0]: https://github.com/guanting112/httpdog-house/releases/tag/v0.2.0
 [0.1.2]: https://github.com/guanting112/httpdog-house/releases/tag/v0.1.2
 [0.1.1]: https://github.com/guanting112/httpdog-house/releases/tag/v0.1.1
