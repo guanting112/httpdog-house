@@ -4,14 +4,16 @@ English | [繁體中文](deploying.zh-TW.md) · back to the [README](../README.m
 
 It was built for Cloudflare from the start: two Workers and one D1 database, in your account. Everything is built on your machine and uploaded with wrangler; Cloudflare builds nothing and does not read the Git repository.
 
-**Every command that reaches Cloudflare names the deployment's file**, as in `make deploy DEPLOY_ENV=deploy.local.env`: none picks one for you, so a command cannot land on another deployment than the one you meant. Without it a command stops before anything, and lists the files in the checkout. The commands shown below have it; in the text, `make deploy` and the like stand for the command with it.
+**Use the Workers Paid plan.** It is what this has been deployed and used on. Please avoid the free plan: a sign-in may need more CPU time than it gives a request (see [the limits](#cloudflare-limits-worth-knowing)), and it has not been tested there.
+
+**Every command that reaches Cloudflare names the deployment**, as in `make deploy DEPLOY=first`: `first` is the first deployment, and its file is `deploy.first.env`. None picks one for you, so a command cannot land on another deployment than the one you meant. Without `DEPLOY` a command stops before anything, and lists the deployments in the checkout. The commands shown below have it; in the text, `make deploy` and the like stand for the command with it.
 
 ## Before the first time: two hostnames
 
 A deployment is served from two hostnames of your own, and from nowhere else. Nothing is set up without them: `make setup` and every deploy stop when they are missing, and the `workers.dev` address of each Worker is switched off.
 
 ```bash
-cp deploy.local.env.example deploy.local.env
+cp deploy.env.example deploy.first.env
 ```
 
 ```
@@ -24,15 +26,15 @@ INGEST_DOMAIN=hook.example.com     # where httpdog POSTs: https://hook.example.c
 - **A hostname is not a secret.** Its certificate is logged in public, and scanners visit every hostname they learn of. So the UI shows a stranger nothing (see [the sign-in address](#the-sign-in-address)), and the receiver takes alerts at one address that nobody would guess (see [the receiver's address](#the-receivers-address)). A name that does not say what it is for gives less away still.
 - **Changing a hostname later** is the same two lines and `make deploy`. Hosts then need the new address in `HTTPDOG_WEBHOOK_URL`, and alerts sent to the old one are lost.
 
-`make setup DEPLOY_ENV=deploy.local.env` in a checkout that does not have that file writes it for you, says what to put in it, and stops.
+`make setup DEPLOY=first` in a checkout that does not have that file writes it for you, says what to put in it, and stops.
 
 ## The first time: `make setup`
 
 | Step | What happens |
 |---|---|
-| Before anything | Reads the two hostnames from the file `DEPLOY_ENV` names. Without both, it stops here: nobody is asked anything and nothing is created. It says what to put in the file. `ENTRY_PATH` and `INGEST_PATH` in it are yours to choose now, or left for `make setup` to make |
-| 1. Cloudflare account | If this machine is not logged in, `wrangler login` opens your browser. Then it says who is logged in and which account that is, lists the two Workers and the database it is about to make or use, with their hostnames, and asks. Anything but a yes stops it before anything is created. A login that reaches several accounts has to say which: `CLOUDFLARE_ACCOUNT_ID=<id> make setup DEPLOY_ENV=deploy.local.env`. After the yes it notes a new `ENTRY_PATH` and a new `INGEST_PATH` in `deploy.local.env`, unless they are there |
-| 2. Database | Creates the D1 database `httpdog-house` and notes its id in `deploy.local.env`. A database of that name that the account already has is used as it is. A `DATABASE_ID` already in the file has to be that database: that is checked before the question in step 1 |
+| Before anything | Reads the two hostnames from the deployment's file, `deploy.<name>.env` for `DEPLOY=<name>`. Without both, it stops here: nobody is asked anything and nothing is created. It says what to put in the file. `ENTRY_PATH` and `INGEST_PATH` in it are yours to choose now, or left for `make setup` to make |
+| 1. Cloudflare account | If this machine is not logged in, `wrangler login` opens your browser. Then it says who is logged in and which account that is, lists the two Workers and the database it is about to make or use, with their hostnames, and asks. Anything but a yes stops it before anything is created. A login that reaches several accounts has to say which: `CLOUDFLARE_ACCOUNT_ID=<id> make setup DEPLOY=first`. After the yes it notes a new `ENTRY_PATH` and a new `INGEST_PATH` in `deploy.first.env`, unless they are there |
+| 2. Database | Creates the D1 database `httpdog-house` and notes its id in `deploy.first.env`. A database of that name that the account already has is used as it is. A `DATABASE_ID` already in the file has to be that database: that is checked before the question in step 1 |
 | 3. Tables | Applies `migrations/`. wrangler asks before it does |
 | 4. Email notifications | With `NOTIFY_FROM` and `NOTIFY_TO` in the file, makes their queue unless the account has it (see [email notifications](#email-notifications)). Without them, says they are off |
 | 5. Receiver | Uploads the ingest Worker at `INGEST_DOMAIN`. Cloudflare makes the hostname's DNS record and certificate |
@@ -54,7 +56,7 @@ It is the one address of the UI that answers a browser it has not seen. Everythi
 
 - **Opening the address once is enough.** It leaves a cookie and sends the browser on to the sign-in page. From then on that browser can use the hostname as it is, for 400 days, and opening the address again renews that.
 - **Each browser and each person needs it once.** Give a new user the address together with their account.
-- **`ENTRY_PATH` is in `deploy.local.env`.** `make setup` makes one of 16 random characters, unless the file already has one of your own (8 to 64 letters, digits, dashes and underscores). No deploy goes on without it.
+- **`ENTRY_PATH` is in `deploy.first.env`.** `make setup` makes one of 16 random characters, unless the file already has one of your own (8 to 64 letters, digits, dashes and underscores). No deploy goes on without it.
 - **To change it**, set another and run `make deploy-ui`. Every browser is turned away again until it has been to the new address. Sessions are not ended by this; signing in is as before once a browser is through.
 - **It is not a password.** It keeps strangers and scanners from seeing what is here; what protects the alerts is still the login behind it. The address ends up in browser histories and in whatever it was sent through, so treat it as something to keep to yourselves, and change it when someone leaves.
 - **`/robots.txt` may be answered by Cloudflare.** Where the zone serves a robots.txt of Cloudflare's own, Cloudflare puts it in place of the Worker's `not found`, on both hostnames. The text is Cloudflare's and says nothing of what runs here. It is a setting of the zone in the Cloudflare dashboard, not of this project.
@@ -70,19 +72,19 @@ It is what goes in `HTTPDOG_WEBHOOK_URL` on a host, and the keys page shows it w
 
 - **A stranger cannot send it anything.** Without the path there is no request to refuse, so nothing a stranger does shows up on the **rejected** page or costs a write to the database. What is listed there comes from someone who has the address: a host of yours with a wrong secret, a name no key lists, or a clock that is off.
 - **The signature is still what lets an alert in.** The path only decides who can try.
-- **`INGEST_PATH` is in `deploy.local.env`**, made by `make setup` or chosen by you, by the same rule as `ENTRY_PATH`.
+- **`INGEST_PATH` is in `deploy.first.env`**, made by `make setup` or chosen by you, by the same rule as `ENTRY_PATH`.
 - **Leave it as it is once hosts send to it.** Changing it is changing `HTTPDOG_WEBHOOK_URL` on every host, and alerts sent to the old address in the meantime are lost: httpdog tries 3 times and gives up. If it has to change, set the new one, run `make deploy`, then update the hosts straight away.
 - **On a machine there is no path**: `make dev` takes alerts at `/alerts`.
 
 ## Every time after: `make deploy`
 
 ```bash
-git pull && make deploy DEPLOY_ENV=deploy.local.env
+git pull && make deploy DEPLOY=first
 ```
 
 `make deploy` runs the checks, updates the tables, makes the queue of [email notifications](#email-notifications) when they are on and it is missing, and uploads both Workers. `make deploy-ingest` and `make deploy-ui` upload one each.
 
-## What is yours: `deploy.local.env`
+## What is yours: `deploy.first.env`
 
 The one place for what differs from one deployment to the next:
 
@@ -99,34 +101,34 @@ Git ignores the file. The two `wrangler.jsonc` files are committed and keep exam
 
 ## More than one deployment in an account
 
-A deployment is one file, and the file's name is the deployment's name. `deploy.local.env` is the first one, with the plain names. Another one is `deploy.<name>.env`, and its `<name>` goes on the end of everything it has in the account:
+A deployment is one file, `deploy.<name>.env`, and `<name>` is the deployment's name. `first` is the first one, with the plain names. Another one has a name of yours, which goes on the end of everything it has in the account:
 
-| File | Workers | Database |
-|---|---|---|
-| `deploy.local.env` | `httpdog-house-ui`, `httpdog-house-ingest` | `httpdog-house` |
-| `deploy.team-a.env` | `httpdog-house-ui-team-a`, `httpdog-house-ingest-team-a` | `httpdog-house-team-a` |
+| `DEPLOY=` | File | Workers | Database |
+|---|---|---|---|
+| `first` | `deploy.first.env` | `httpdog-house-ui`, `httpdog-house-ingest` | `httpdog-house` |
+| `team-a` | `deploy.team-a.env` | `httpdog-house-ui-team-a`, `httpdog-house-ingest-team-a` | `httpdog-house-team-a` |
 
-So the name you give the file is what tells its database apart. It is 1 to 32 of a-z, 0-9 and dash.
+So the name you give it is what tells its database apart. It is 1 to 32 of a-z, 0-9 and dash.
 
 ```bash
-make setup  DEPLOY_ENV=deploy.team-a.env    # the first time, it writes the file: put two hostnames of its own in it, then run it again
-make deploy DEPLOY_ENV=deploy.team-a.env    # later, to update it
+make setup  DEPLOY=team-a    # the first time, it writes the file: put two hostnames of its own in it, then run it again
+make deploy DEPLOY=team-a    # later, to update it
 ```
 
-- **Every command names its file**, the first deployment's too: without `DEPLOY_ENV` a command stops and lists the files in the checkout. Before it asks for the yes, `make setup` lists the two Workers and the database it is about to make or use; every other command that reaches Cloudflare first says which file it read and which Workers it is about to act on.
-- **Keep the file's name.** Under another name it is another deployment, with new Workers and a new database.
+- **Every command names its deployment**, the first one too: without `DEPLOY` a command stops and lists the deployments in the checkout. Before it asks for the yes, `make setup` lists the two Workers and the database it is about to make or use; every other command that reaches Cloudflare first says which file it read and which Workers it is about to act on.
+- **Keep the name.** Under another name it is another deployment, with new Workers and a new database.
 - **Start the file from the example**, as `make setup` does, never from another deployment's file: the `DATABASE_ID` in that one is that deployment's database. The commands of a deployment stop when another file in the checkout has the same `DATABASE_ID` or one of its hostnames, and `make setup` stops when the `DATABASE_ID` in the file is not the database the file's name gives.
 - **Nothing is shared**: each has its own hostnames, `SECRETS_KEY`, sign-in rate limiter, accounts, keys and alerts, and with email notifications on, its own queue (`httpdog-house-notify-team-a`). Git ignores every `deploy.*.env`.
 
 To bring every deployment in the checkout up to date:
 
 ```bash
-git pull && for f in deploy.*.env; do make deploy DEPLOY_ENV=$f || break; done
+git pull && for name in first team-a; do make deploy DEPLOY=$name || break; done
 ```
 
 ## Settings of the receiver
 
-Two more values of `deploy.local.env`. Left empty, the default applies.
+Two more values of `deploy.first.env`. Left empty, the default applies.
 
 | Value | Default | Meaning |
 |---|---|---|
@@ -138,7 +140,7 @@ RETENTION_DAYS=30
 ```
 
 ```bash
-make deploy-ingest DEPLOY_ENV=deploy.local.env
+make deploy-ingest DEPLOY=first
 ```
 
 A shorter time takes effect at the next daily run, which deletes what is now too old. Each deployment has its own values. Something that is not a whole number stops the deploy, so that a typing mistake cannot pass for the default.
@@ -175,8 +177,8 @@ NOTIFY_TO=you@example.com
 ```
 
 ```bash
-make deploy DEPLOY_ENV=deploy.local.env
-make notify-test DEPLOY_ENV=deploy.local.env SECRET=<a key's secret> INSTANCE=<a name the key lists>
+make deploy DEPLOY=first
+make notify-test DEPLOY=first SECRET=<a key's secret> INSTANCE=<a name the key lists>
 ```
 
 `make deploy` makes the deployment's queue the first time, `httpdog-house-notify` (another deployment's ends in its name), and so does `make setup`. `make notify-test` sends one signed alert to the receiver, which stores it like any other, and an email should arrive within seconds. If none does, `make tail-ui` shows Email Service's reason, such as `E_SENDER_NOT_VERIFIED` (the domain is not onboarded) or `E_RECIPIENT_NOT_ALLOWED`. An email that is not sent is tried again a minute later, with the alerts that came since.
@@ -187,12 +189,12 @@ What they cost on the paid plan, on top of what you pay already: nothing, in pra
 
 ## One step at a time
 
-`make setup` runs these for you; each also works alone, with the same `DEPLOY_ENV` (`make login`, `make whoami` and `make dry-run` need none). `make` lists every command.
+`make setup` runs these for you; each also works alone, with the same `DEPLOY` (`make login`, `make whoami` and `make dry-run` need none). `make` lists every command.
 
 | Command | Does |
 |---|---|
 | `make login`, `make whoami` | Log in to Cloudflare; show which account is logged in |
-| `make db-create` | Create the database; you put the id it prints in `deploy.local.env` |
+| `make db-create` | Create the database; you put the id it prints in `deploy.first.env` |
 | `make db-migrate` | Create or update the tables |
 | `make notify-queue` | With email notifications on, make their queue if the account does not have it |
 | `make secrets` | Give both Workers the same new `SECRETS_KEY`. Refuses when one is set, because a new key makes the stored signing secrets unreadable |

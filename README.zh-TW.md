@@ -36,17 +36,17 @@ httpdog (db-01)  ──┘   已簽章             驗證、儲存              
 
 需要:
 
-- 一個 [Cloudflare](https://dash.cloudflare.com/sign-up) 帳號,而且你的網域已經加在裡面,
+- 一個使用 **Workers Paid 方案**的 [Cloudflare](https://dash.cloudflare.com/sign-up) 帳號,而且你的網域已經加在裡面。請避免使用免費方案:登入需要的 CPU 時間可能超過它給單一請求的上限,而且沒有在免費方案上測試過,
 - 這個網域底下兩個還沒有在用的主機名稱:一個用來登入,一個給 httpdog 送告警,
 - [Bun](https://bun.sh),以及 `make`(macOS 與 Linux 內建;Windows 請用 WSL)。
 
 ```bash
 git clone https://github.com/guanting112/httpdog-house.git
 cd httpdog-house
-cp deploy.local.env.example deploy.local.env
+cp deploy.env.example deploy.first.env
 ```
 
-把兩個主機名稱填進 `deploy.local.env`:
+把兩個主機名稱填進 `deploy.first.env`:
 
 ```
 UI_DOMAIN=alerts.example.com
@@ -56,10 +56,10 @@ INGEST_DOMAIN=hook.example.com
 然後:
 
 ```bash
-make setup DEPLOY_ENV=deploy.local.env
+make setup DEPLOY=first
 ```
 
-每個會連到 Cloudflare 的指令都要像這樣指定部署的檔案,不會替你選。沒有填這兩個主機名稱,`make setup` 什麼都不會建立:它會停下來,告訴你缺了什麼。DNS 紀錄和憑證都不用自己加:上傳 Worker 時 Cloudflare 會建立。
+`first` 是這套部署的名字,`deploy.first.env` 是它的檔案。每個會連到 Cloudflare 的指令都要像這樣指定是哪一套部署,不會替你選。沒有填這兩個主機名稱,`make setup` 什麼都不會建立:它會停下來,告訴你缺了什麼。DNS 紀錄和憑證都不用自己加:上傳 Worker 時 Cloudflare 會建立。
 
 `make setup` 就是第一次部署的全部:
 
@@ -69,13 +69,13 @@ make setup DEPLOY_ENV=deploy.local.env
 4. 給兩者同一把用來加密 secret 的金鑰,這把金鑰不會存在其他地方,
 5. 問你使用者名稱與密碼,並把這個帳號設為第一個管理員。
 
-最後它會印出兩個網址:登入用的 `https://<UI_DOMAIN>/<入口路徑>`,以及給 httpdog 的 `https://<INGEST_DOMAIN>/<路徑>/alerts`。**第一個請留好:只有這個網址能讓瀏覽器進來。** `make entry DEPLOY_ENV=deploy.local.env` 可以再顯示這兩個網址。新的主機名稱可能要一兩分鐘才會有回應。如果某一步失敗,照它說的處理後再執行一次同樣的 `make setup`,它會從停下來的地方接著做。
+最後它會印出兩個網址:登入用的 `https://<UI_DOMAIN>/<入口路徑>`,以及給 httpdog 的 `https://<INGEST_DOMAIN>/<路徑>/alerts`。**第一個請留好:只有這個網址能讓瀏覽器進來。** `make entry DEPLOY=first` 可以再顯示這兩個網址。新的主機名稱可能要一兩分鐘才會有回應。如果某一步失敗,照它說的處理後再執行一次同樣的 `make setup`,它會從停下來的地方接著做。
 
-之後用 `git pull && make deploy DEPLOY_ENV=deploy.local.env` 更新你的部署。
+之後用 `git pull && make deploy DEPLOY=first` 更新你的部署。
 
 要在同一個帳號放多套部署,請看[同一個帳號放多套部署](docs/deploying.zh-TW.md#同一個帳號放多套部署)。
 
-它在付費的 Workers 方案上部署並使用過。在免費方案上,登入需要的 CPU 時間可能超過單一請求的上限,這一點還沒有實測。主機名稱怎麼選、設定與限制,請看 [docs/deploying.zh-TW.md](docs/deploying.zh-TW.md)。
+主機名稱怎麼選、設定與限制,請看 [docs/deploying.zh-TW.md](docs/deploying.zh-TW.md)。
 
 ## 接上一台 httpdog
 
@@ -106,13 +106,13 @@ notifiers:
 
 ## 日常使用
 
-下面每個 `make` 指令都要加上你的部署檔案,例如 `make entry DEPLOY_ENV=deploy.local.env`。
+下面每個 `make` 指令都要加上部署的名字,例如 `make entry DEPLOY=first`。
 
 - **金鑰。** 一把金鑰是一組 secret,加上可以使用它的 instance 名稱;`web-*` 涵蓋 `web-01` 與 `web-02`。要更換 secret 又不漏接告警,就新增第二把金鑰,把主機逐一換過去,再刪掉舊的。
 - **使用者。** admin 管理金鑰與使用者,viewer 只能看。帳號在 **users** 頁面建立。
-- **兩個網址。** 用 `make entry` 查看。新的瀏覽器或新的使用者,要先打開登入網址一次,之後主機名稱才會回應。要更換它的話,在 `deploy.local.env` 設定另一個 `ENTRY_PATH` 再執行 `make deploy-ui`。接收端的網址最好不要動:換了就得每一台主機都改。
+- **兩個網址。** 用 `make entry` 查看。新的瀏覽器或新的使用者,要先打開登入網址一次,之後主機名稱才會回應。要更換它的話,在 `deploy.first.env` 設定另一個 `ENTRY_PATH` 再執行 `make deploy-ui`。接收端的網址最好不要動:換了就得每一台主機都改。
 - **進不去。** `make admin NAME=you` 可以替帳號設定新密碼。
-- **告警保留多久。** 365 天。要更改的話,在 `deploy.local.env` 設定 `RETENTION_DAYS` 再執行 `make deploy-ingest`;`0` 代表永久保留。
+- **告警保留多久。** 365 天。要更改的話,在 `deploy.first.env` 設定 `RETENTION_DAYS` 再執行 `make deploy-ingest`;`0` 代表永久保留。
 - **Log。** `make tail-ingest` 與 `make tail-ui` 可以即時看兩個 Worker 的 log。
 - **Email。** 預設關閉:打開之後,告警進來幾秒內寄出一封信,之後最多一分鐘一封,信裡只有數量與連結。設定方式:[Email 通知](docs/deploying.zh-TW.md#email-通知)。
 

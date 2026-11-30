@@ -148,7 +148,7 @@ export const zhTw: Content = {
     lead: '一把金鑰就是一組 HMAC secret,加上可以使用它的 instance。接收端先從告警裡讀出 instance 名稱,再用所有登記了這個名稱、而且啟用中的金鑰驗證簽章。',
     add: '新增金鑰',
     ingest: 'httpdog 要送到的網址',
-    ingestUnset: '這是範例網址,不是你的。請用 `make deploy-ui DEPLOY_ENV=<部署檔案>` 部署介面:它會從那個檔案的 INGEST_DOMAIN 取得網址。',
+    ingestUnset: '這是範例網址,不是你的。請用 `make deploy-ui DEPLOY=<部署的名字>` 部署介面:它會從這套部署的檔案裡的 INGEST_DOMAIN 取得網址。',
     none: '還沒有金鑰。在有金鑰之前,所有告警都會被拒絕。',
     enabled: '啟用中',
     disabled: '已停用',

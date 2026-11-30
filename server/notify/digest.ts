@@ -35,9 +35,14 @@ export function notifyEnv(env: Partial<Record<keyof NotifyEnv, unknown>> | undef
  */
 export const GAP_SECS = 55
 
+/**
+ * Where the first look starts: this many seconds back. What was stored before that is never
+ * emailed; what arrived since is, so an alert sent to try notifications right after they are
+ * turned on is told about whichever comes first, its doorbell or the minute's timer
+ */
+export const START_SECS = 60
+
 export type DigestOutcome =
-  /** the first look: what is stored already is not emailed */
-  | 'started'
   | 'nothing new'
   /** an email went out less than GAP_SECS ago */
   | 'too soon'
@@ -62,17 +67,21 @@ export async function runDigest(env: NotifyEnv, now: number): Promise<DigestOutc
     )
     .first<State>()
   const newest = state?.newest ?? 0
-  if (state?.last_alert_id == null || state.last_sent_at == null) {
-    await db.prepare('INSERT INTO notify_state (id, last_alert_id, last_sent_at) VALUES (1, ?1, 0) ON CONFLICT (id) DO NOTHING').bind(newest).run()
-    return 'started'
+  let after = state?.last_alert_id ?? null
+  let sentAt = state?.last_sent_at ?? null
+  if (after === null || sentAt === null) {
+    // The first look. Two of them at once write the same row, and the turn below is still one's
+    const start = await db.prepare('SELECT coalesce(max(id), 0) AS id FROM alerts WHERE received_at < ?1').bind(now - START_SECS).first<{ id: number }>()
+    await db.prepare('INSERT INTO notify_state (id, last_alert_id, last_sent_at) VALUES (1, ?1, 0) ON CONFLICT (id) DO NOTHING').bind(start?.id ?? 0).run()
+    after = start?.id ?? 0
+    sentAt = 0
   }
-  const after = state.last_alert_id
   if (newest <= after) return 'nothing new'
-  if (now - state.last_sent_at < GAP_SECS) return 'too soon'
+  if (now - sentAt < GAP_SECS) return 'too soon'
 
   // This turn is taken by whoever moves last_sent_at from the value read above. A run that read
   // the same value a moment later changes nothing, and stops
-  const taken = await db.prepare('UPDATE notify_state SET last_sent_at = ?1 WHERE id = 1 AND last_sent_at = ?2').bind(now, state.last_sent_at).run()
+  const taken = await db.prepare('UPDATE notify_state SET last_sent_at = ?1 WHERE id = 1 AND last_sent_at = ?2').bind(now, sentAt).run()
   if (!taken.meta.changes) return 'taken'
 
   const { results } = await db

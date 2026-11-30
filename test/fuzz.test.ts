@@ -437,9 +437,9 @@ describe('fuzz: text shown on a page', () => {
   })
 })
 
-// ---------------------------------------------------------------- deploy.local.env
+// ---------------------------------------------------------------- deploy.first.env
 
-describe('fuzz: deploy.local.env', () => {
+describe('fuzz: deploy.first.env', () => {
   const key = fc.constantFrom('DATABASE_ID', 'INGEST_URL', 'UI_DOMAIN', 'NAME_SUFFIX', 'RETENTION_DAYS')
   /** What a Worker may be called */
   const WORKER_NAME = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
@@ -461,7 +461,7 @@ describe('fuzz: deploy.local.env', () => {
 
   test("a file's name is a deployment's, whose names are ones a Worker may have, or it is refused", () => {
     const piece = fc.string({ unit: fc.constantFrom('a', 'z', '0', '9', '-', '_', '.', 'A', '/', ' ', 'é'), maxLength: 40 })
-    const file = fc.oneof(messy, fc.constant('deploy.local.env'), piece.map((name) => `deploy.${name}.env`), fc.tuple(piece, piece).map(([dir, name]) => `${dir}/deploy.${name}.env`))
+    const file = fc.oneof(messy, fc.constantFrom('deploy.first.env', 'deploy.local.env'), piece.map((name) => `deploy.${name}.env`), fc.tuple(piece, piece).map(([dir, name]) => `${dir}/deploy.${name}.env`))
     fc.assert(
       fc.property(file, (name) => {
         let suffix: string | undefined
@@ -470,8 +470,10 @@ describe('fuzz: deploy.local.env', () => {
         } catch {
           return
         }
-        // the deployment is the file: deploy.local.env, or deploy.<suffix>.env, which .gitignore covers
-        expect(basename(name)).toBe(`deploy.${suffix ?? 'local'}.env`)
+        // the deployment is the file: deploy.first.env, or deploy.<suffix>.env, which .gitignore covers
+        expect(basename(name)).toBe(`deploy.${suffix ?? 'first'}.env`)
+        // what the first deployment's file was called is not a name another one can take
+        expect(suffix).not.toBe('local')
         if (suffix !== undefined) for (const named of Object.values(deploymentNames(suffix))) expect(named).toMatch(WORKER_NAME)
       }),
     )

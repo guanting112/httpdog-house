@@ -1,7 +1,7 @@
-// A whole first deployment in one command (`make setup DEPLOY_ENV=<file>`), and safe to run again:
+// A whole first deployment in one command (`make setup DEPLOY=<name>`), and safe to run again:
 // every step looks at what is already there and does only what is missing.
 //
-//   before anything: the deployment's file is named (DEPLOY_ENV), and has the two hostnames of the
+//   before anything: the deployment is named (DEPLOY), and its file has the two hostnames of the
 //      deployment. Without them it stops, having written the file if it was not there, and says
 //      what to put in it
 //   1. log in to Cloudflare if this machine is not logged in, then say which account that is, and
@@ -19,15 +19,15 @@
 // `bun scripts/setup.ts queue` does step 4 alone, for `make deploy`: a deployment that turns
 // notifications on later needs the queue before its receiver is uploaded.
 //
-// The file is the one scripts/deploy-config.ts reads: deploy.local.env for the first deployment,
+// The file is the one scripts/deploy-config.ts reads: deploy.first.env for the first deployment,
 // deploy.<name>.env for another one in the same account, whose Workers and database end in
-// -<name>. After this, `make deploy` with the same DEPLOY_ENV is all an update needs.
+// -<name>. After this, `make deploy` with the same DEPLOY is all an update needs.
 
 import { closeSync, constants, existsSync, openSync, readdirSync, readFileSync, readSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { USERNAME } from '../server/utils/password'
 import { isEntryPath, newEntryPath } from '../shared/door'
-import { deployFile, deploymentNames, entryUrl, hostnamesNeeded, INGEST_DEPLOY, ingestUrl, LOCAL_EXAMPLE, otherDeployments, parseEnv, readDomains, readNotify, readSuffix, ROOT, sharedWith, suffixOf, UI_DEPLOY } from './deploy-config'
+import { deployFile, deploymentNames, entryUrl, EXAMPLE_FILE, hostnamesNeeded, INGEST_DEPLOY, ingestUrl, makeCommand, otherDeployments, parseEnv, readDomains, readNotify, readSuffix, ROOT, sharedWith, suffixOf, UI_DEPLOY } from './deploy-config'
 
 const WRANGLER = ['bunx', 'wrangler']
 const MAKE = ['make', '--no-print-directory']
@@ -134,13 +134,13 @@ export async function notifyQueue(shell: Shell, file: string): Promise<void> {
  */
 export function namedAfter(file: string, suffix: string): string {
   const names = deploymentNames(suffix)
-  return `Its Workers will be ${names.ui} and ${names.ingest}, its database ${names.database}: the names come from the file's name, so keep it.`
+  return `Its Workers will be ${names.ui} and ${names.ingest}, its database ${names.database}: the names come from its name, so keep it.`
 }
 
-/** Sets up the deployment whose file is `file`, the DEPLOY_ENV it was run with */
+/** Sets up the deployment whose file is `file`: deploy.<name>.env, for the DEPLOY=<name> it was run with */
 export async function setup(shell: Shell, file: string): Promise<{ ui: string; receiver: string; notify: boolean }> {
   // the line to run again: always with the file, as every command of a deployment is
-  const rerun = `make setup DEPLOY_ENV=${file}`
+  const rerun = makeCommand('setup', file)
   const nothingYet = (error: unknown) => new SetupError(`Nothing was set up yet.\n\n${error instanceof Error ? error.message : error}`)
   // The file's name first: it names the deployment, and a name of another shape is not one Git ignores
   let suffix: string | undefined
@@ -153,8 +153,8 @@ export async function setup(shell: Shell, file: string): Promise<{ ui: string; r
   // Before anything, and before anyone is asked anything: the two hostnames. They are the one thing
   // a person has to decide, and a deployment without them is not made
   if (shell.read(file) === null) {
-    const example = shell.read(LOCAL_EXAMPLE)
-    if (example === null) throw new SetupError(`${LOCAL_EXAMPLE} is missing; is this a complete checkout?`)
+    const example = shell.read(EXAMPLE_FILE)
+    if (example === null) throw new SetupError(`${EXAMPLE_FILE} is missing; is this a complete checkout?`)
     shell.write(file, example)
     const named = suffix ? `\n\n${namedAfter(file, suffix)}` : ''
     throw new SetupError(`Nothing was set up yet. Wrote ${file}, which Git ignores.${named}\n\n${hostnamesNeeded(file)}\n\nThen run \`${rerun}\` again.`)
@@ -244,7 +244,7 @@ export async function setup(shell: Shell, file: string): Promise<{ ui: string; r
     }
     if (found.name !== names.database) {
       throw new SetupError(
-        `DATABASE_ID in ${file} is the database ${found.name}, and this deployment's is ${names.database}: the name follows from the file's name. Was ${file} copied from another deployment's file? A file for another deployment starts from ${LOCAL_EXAMPLE}: copy that over ${file} and put its two hostnames back in.`,
+        `DATABASE_ID in ${file} is the database ${found.name}, and this deployment's is ${names.database}: the name follows from the file's name. Was ${file} copied from another deployment's file? A file for another deployment starts from ${EXAMPLE_FILE}: copy that over ${file} and put its two hostnames back in.`,
       )
     }
     database = `as in ${file}`
@@ -335,7 +335,7 @@ export async function setup(shell: Shell, file: string): Promise<{ ui: string; r
     if ((await count('SELECT count(*) AS n FROM signing_keys')) > 0) {
       throw new SetupError(
         'Only one of the two Workers has SECRETS_KEY, and signing keys are already stored. A new key makes them unreadable:\n' +
-          `run \`make secrets FORCE=1 DEPLOY_ENV=${file}\`, then make the keys again on the keys page with "use one I already have".`,
+          `run \`${makeCommand('secrets', file)} FORCE=1\`, then make the keys again on the keys page with "use one I already have".`,
       )
     }
     await must([...MAKE, 'secrets', 'FORCE=1'], `Could not set SECRETS_KEY. ${again}`)
@@ -343,9 +343,9 @@ export async function setup(shell: Shell, file: string): Promise<{ ui: string; r
 
   say('First admin')
   if ((await count("SELECT count(*) AS n FROM users WHERE role = 'admin'")) > 0) {
-    shell.log(`there is one already (\`make admin NAME=you DEPLOY_ENV=${file}\` gives an account a new password)`)
+    shell.log(`there is one already (\`${makeCommand('admin', file)} NAME=you\` gives an account a new password)`)
   } else {
-    const later = `Everything else is in place: run \`make admin NAME=you DEPLOY_ENV=${file}\` to make the first admin.`
+    const later = `Everything else is in place: run \`${makeCommand('admin', file)} NAME=you\` to make the first admin.`
     let name = ''
     // Asked again after an answer that is not a name, an empty one included, but not for ever
     for (let attempt = 0; !USERNAME.test(name); attempt++) {
@@ -371,7 +371,7 @@ export async function setup(shell: Shell, file: string): Promise<{ ui: string; r
  */
 export const notifyNote = (file: string) => `  Email notifications are on. Before the first one can arrive, in the Cloudflare dashboard under
   Email Service: onboard the domain of NOTIFY_FROM (check its DMARC record first: docs/deploying.md),
-  and verify NOTIFY_TO. Then \`make notify-test DEPLOY_ENV=${file} SECRET=... INSTANCE=...\` sends an alert through.`
+  and verify NOTIFY_TO. Then \`${makeCommand('notify-test', file)} SECRET=... INSTANCE=...\` sends an alert through.`
 
 /**
  * Throws away what was typed before a question was asked. The steps take a while, and an Enter
@@ -420,8 +420,8 @@ export function terminal(): Shell {
   }
 }
 
-/** The deployment's file, from DEPLOY_ENV: there is no default */
-const chosenFile = () => deployFile(process.env.DEPLOY_ENV, readdirSync(ROOT), process.env.MAKE_GOAL)
+/** The deployment's file, from DEPLOY=<name>: there is no default */
+const chosenFile = () => deployFile(process.env, readdirSync(ROOT), process.env.MAKE_GOAL)
 
 if (import.meta.main && process.argv[2] === 'queue') {
   try {
@@ -439,9 +439,9 @@ if (import.meta.main && process.argv[2] === 'queue') {
     console.log(`  httpdog POSTs:   ${receiver}`)
     console.log('')
     console.log('  Keep the sign-in address: everything else answers "not found". A new hostname can take')
-    console.log(`  a minute or two to answer. \`make entry DEPLOY_ENV=${file}\` shows both addresses again.`)
+    console.log(`  a minute or two to answer. \`${makeCommand('entry', file)}\` shows both addresses again.`)
     console.log('  Next: on the keys page, make a key and follow "set up a host".')
-    console.log(`  To update later: git pull && make deploy DEPLOY_ENV=${file}`)
+    console.log(`  To update later: git pull && ${makeCommand('deploy', file)}`)
     if (notify) console.log(`\n${notifyNote(file)}`)
   } catch (error) {
     // A SetupError, or what deploy-config.ts says about a value in the file

@@ -3,7 +3,7 @@
 
 import { beforeEach, describe, expect, test } from 'bun:test'
 import type { SendEmail } from '@cloudflare/workers-types'
-import { GAP_SECS, notifyEnv, type NotifyEnv, runDigest } from '../server/notify/digest'
+import { GAP_SECS, START_SECS, notifyEnv, type NotifyEnv, runDigest } from '../server/notify/digest'
 import { composeDigest, GROUPS_SHOWN, oneLine, SUBJECT_MAX } from '../server/notify/message'
 import { createTestDb, type TestDb } from './d1'
 
@@ -64,17 +64,34 @@ describe('when notifications are on', () => {
 })
 
 describe('the digest', () => {
-  test('the first look only notes where it starts: alerts stored before notifications were on are never emailed', async () => {
+  test('the first look starts a minute back: alerts stored before notifications were on are never emailed', async () => {
     addAlert(T - 3600)
-    const last = addAlert(T - 60)
-    expect(await runDigest(env, T)).toBe('started')
+    const last = addAlert(T - START_SECS - 1)
+    expect(await runDigest(env, T)).toBe('nothing new')
     expect(state()).toEqual({ last_alert_id: last, last_sent_at: 0 })
     expect(await runDigest(env, T + 120)).toBe('nothing new')
     expect(sent).toEqual([])
   })
 
+  test('an alert of the last minute is told about by the first look, so trying notifications right after turning them on works', async () => {
+    addAlert(T - 3600, 'web-01', 'env-probe')
+    const tried = addAlert(T - 2, 'web-01', 'notify-test')
+    expect(await runDigest(env, T)).toBe('sent')
+    expect(sent).toHaveLength(1)
+    expect(sent[0]!.subject).toBe('[httpdog-house] 1 new alert: web-01')
+    expect(sent[0]!.text).not.toContain('env-probe')
+    expect(state()).toEqual({ last_alert_id: tried, last_sent_at: T })
+  })
+
+  test('two first looks at once send one email', async () => {
+    addAlert(T - 2)
+    const outcomes = await Promise.all([runDigest(env, T), runDigest(env, T)])
+    expect(outcomes.sort()).toEqual(['sent', 'taken'])
+    expect(sent).toHaveLength(1)
+  })
+
   test('a database with no alerts at all starts from nothing', async () => {
-    expect(await runDigest(env, T)).toBe('started')
+    expect(await runDigest(env, T)).toBe('nothing new')
     expect(state()).toEqual({ last_alert_id: 0, last_sent_at: 0 })
     addAlert(T + 1)
     expect(await runDigest(env, T + 2)).toBe('sent')

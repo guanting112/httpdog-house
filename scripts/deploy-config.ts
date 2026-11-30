@@ -1,5 +1,5 @@
 // Keeps what is yours out of the repository. The real database id and your two hostnames live in
-// deploy.local.env, which is not committed; this script puts them into the configs wrangler deploys
+// deploy.first.env, which is not committed; this script puts them into the configs wrangler deploys
 // from. The two wrangler.jsonc files that are committed keep their example values, so a clone of
 // the repository never carries anybody's deployment.
 //
@@ -14,11 +14,11 @@
 //   bun scripts/deploy-config.ts entry           print the two addresses: to sign in at, and for httpdog to send to
 //   bun scripts/deploy-config.ts receiver-url    print the address httpdog sends to, alone (make notify-test)
 //
-// One file is one deployment, and the file's name is the deployment's name: deploy.local.env has
-// the plain names, and deploy.<name>.env, another deployment in the same Cloudflare account, has
-// <name> on the end of the names of its two Workers and its database. DEPLOY_ENV in the environment
-// says which file to read (the Makefile passes it on), and every command but `built` stops without
-// it: nothing picks a deployment for you.
+// One file is one deployment, deploy.<name>.env, and <name> is the deployment's name. The first
+// one is called "first" and has the plain names; another deployment in the same Cloudflare account
+// has its name on the end of the names of its two Workers and its database. DEPLOY in the
+// environment names the deployment (the Makefile passes it on: make deploy DEPLOY=first), and
+// every command but `built` stops without it: nothing picks a deployment for you.
 //
 // The Makefile runs these; nothing here uploads anything. On a first deployment scripts/setup.ts
 // fills in the rest of the file, once the two hostnames are in it.
@@ -31,9 +31,13 @@ import { isEntryPath } from '../shared/door'
 export const PLACEHOLDER = '00000000-0000-0000-0000-000000000000'
 
 export const ROOT = resolve(import.meta.dir, '..')
-/** The file of the first deployment, the one with the plain names */
-export const LOCAL = 'deploy.local.env'
-export const LOCAL_EXAMPLE = 'deploy.local.env.example'
+/** The name of the first deployment, the one whose Workers and database have the plain names */
+export const FIRST = 'first'
+/** Its file */
+export const FIRST_FILE = 'deploy.first.env'
+/** What the first deployment's file was called before deployments were named on every command */
+export const OLD_FIRST_FILE = 'deploy.local.env'
+export const EXAMPLE_FILE = 'deploy.env.example'
 const UI_TEMPLATE = 'wrangler.jsonc'
 const INGEST_TEMPLATE = 'ingest/wrangler.jsonc'
 /** Each next to its template, so the paths inside (src/index.ts, ../migrations) mean the same */
@@ -97,32 +101,53 @@ const DEPLOY_FILE = /^deploy\.(.+)\.env$/
 /** Whether this is the name of a deployment's file, deploy.<something>.env, wherever it is */
 export const isDeployFile = (file: string) => DEPLOY_FILE.test(basename(file))
 
+/** The file of the deployment called `name` */
+export const fileOf = (name: string) => `deploy.${name}.env`
+/** The name of a deployment, from its file */
+export const nameOf = (file: string) => DEPLOY_FILE.exec(basename(file))?.[1] ?? file
+/** The line to type for a target of the deployment whose file this is */
+export const makeCommand = (target: string, file: string) => `make ${target} DEPLOY=${nameOf(file)}`
+
 /**
- * The file of the deployment a command is for: DEPLOY_ENV, which has to be given. There is no
- * default: with more than one deployment, the one a default picks can be the wrong one, and the
- * command then changes it. `files` are those of the checkout, listed to choose from; `goal` is the
- * make target that was asked for, for the line to type
+ * The file of the deployment a command is for, from the name it was given: DEPLOY=<name>. There
+ * is no default: with more than one deployment, the one a default picks can be the wrong one, and
+ * the command then changes it. `files` are those of the checkout, listed to choose from; `goal` is
+ * the make target that was asked for, for the line to type. DEPLOY_ENV is how a file was named
+ * before, and deploy.local.env what the first deployment's was called: each is answered with
+ * what to do instead.
  */
-export function deployFile(given: string | undefined, files: string[], goal = '<target>'): string {
-  if (given) return given
-  const found = files.filter(isDeployFile).sort()
-  // one of several is not suggested: copying the line would pick it without looking
-  const example = found.length === 0 ? LOCAL : found.length === 1 ? found[0] : '<file>'
-  const have = found.length ? `In this checkout: ${found.join(', ')}` : `None is in this checkout yet. The first deployment's is ${LOCAL}, another's deploy.<name>.env`
-  throw new Error(`Which deployment? Name its file: make ${goal || '<target>'} DEPLOY_ENV=${example}\n${have}`)
+export function deployFile(env: { DEPLOY?: string; DEPLOY_ENV?: string }, files: string[], goal = '<target>'): string {
+  const target = goal || '<target>'
+  const given = env.DEPLOY || undefined
+  if (files.includes(OLD_FIRST_FILE)) {
+    const both = files.includes(FIRST_FILE) ? ` ${FIRST_FILE} is here too, and only one can be the first deployment's: move the other out of the checkout.` : ''
+    throw new Error(`${OLD_FIRST_FILE} is now ${FIRST_FILE}. Rename it: mv ${OLD_FIRST_FILE} ${FIRST_FILE}\nNothing changes in Cloudflare. Then: make ${target} DEPLOY=${given ?? FIRST}${both}`)
+  }
+  if (!given) {
+    if (env.DEPLOY_ENV) throw new Error(`DEPLOY_ENV is now DEPLOY, and takes the deployment's name: make ${target} DEPLOY=${isDeployFile(env.DEPLOY_ENV) ? nameOf(env.DEPLOY_ENV).replace(/^local$/, FIRST) : '<name>'}`)
+    const found = files.filter(isDeployFile).map(nameOf).sort()
+    // one of several is not suggested: copying the line would pick it without looking
+    const example = found.length === 0 ? FIRST : found.length === 1 ? found[0] : '<name>'
+    const have = found.length ? `In this checkout: ${found.map((name) => `${name} (${fileOf(name)})`).join(', ')}` : `None is in this checkout yet. The first deployment is called ${FIRST}; another one takes a name of yours`
+    throw new Error(`Which deployment? Name it: make ${target} DEPLOY=${example}\n${have}`)
+  }
+  if (isDeployFile(given)) throw new Error(`DEPLOY takes the deployment's name, not its file: make ${target} DEPLOY=${nameOf(given)}`)
+  return fileOf(given)
 }
 
 /**
- * The suffix of a deployment, from its file's name: none for deploy.local.env, <name> for
+ * The suffix of a deployment, from its file's name: none for deploy.first.env, <name> for
  * deploy.<name>.env. It goes on the end of the names of both Workers and the database, which is
  * what tells two deployments in one account apart. Taken from the name, there is nothing else to
  * keep in step with it; a file under another name is another deployment.
  */
 export function suffixOf(file: string): string | undefined {
   const name = DEPLOY_FILE.exec(basename(file))?.[1]
-  if (name === undefined) throw new Error(`${file} is not the name of a deployment's file. The first deployment's is deploy.local.env; another one in the same account has deploy.<name>.env, such as deploy.team-a.env`)
-  if (name === 'local') return undefined
-  if (!SUFFIX.test(name)) throw new Error(`In ${basename(file)}, "${name}" goes on the end of the names of the deployment's Workers and database, so it is 1 to 32 of a-z, 0-9 and dash, not starting or ending with a dash`)
+  if (name === undefined) throw new Error(`${file} is not the name of a deployment's file. The first deployment's is ${FIRST_FILE}; another one in the same account has deploy.<name>.env, such as deploy.team-a.env`)
+  if (name === FIRST) return undefined
+  // what the first deployment was called: as a name of another one it would be mistaken for it
+  if (name === 'local') throw new Error(`The first deployment is called ${FIRST} now, and its file ${FIRST_FILE}: DEPLOY=${FIRST}. "local" is not a name a deployment can have`)
+  if (!SUFFIX.test(name)) throw new Error(`"${name}" goes on the end of the names of the deployment's Workers and database, so it is 1 to 32 of a-z, 0-9 and dash, not starting or ending with a dash`)
   return name
 }
 
@@ -135,7 +160,7 @@ export function readSuffix(file: string, env: Record<string, string>): string | 
   const suffix = suffixOf(file)
   const said = env.NAME_SUFFIX || undefined
   if (said !== undefined && said !== suffix) {
-    throw new Error(`NAME_SUFFIX=${said} in ${file} is no longer read: the file's name gives the suffix now. This deployment's Workers and database end in -${said}, so rename the file deploy.${said}.env, name that on every command (DEPLOY_ENV=deploy.${said}.env), and take out the NAME_SUFFIX line`)
+    throw new Error(`NAME_SUFFIX=${said} in ${file} is no longer read: the file's name gives the suffix now. This deployment's Workers and database end in -${said}, so rename the file deploy.${said}.env, name it on every command (DEPLOY=${said}), and take out the NAME_SUFFIX line`)
   }
   return suffix
 }
@@ -191,17 +216,17 @@ export function readValues(env: Record<string, string>, file: string): DeployVal
   // the hostnames first: they are what a person has to decide, the rest setup fills in
   const { uiDomain, ingestDomain } = readDomains(env, file)
   const databaseId = env.DATABASE_ID ?? ''
-  if (!databaseId || databaseId === PLACEHOLDER) throw new Error(`DATABASE_ID is not set in ${file}. For a first deployment, run \`make setup DEPLOY_ENV=${file}\`: it creates the database and fills it in`)
+  if (!databaseId || databaseId === PLACEHOLDER) throw new Error(`DATABASE_ID is not set in ${file}. For a first deployment, run \`${makeCommand('setup', file)}\`: it creates the database and fills it in`)
   if (!UUID.test(databaseId)) throw new Error(`DATABASE_ID in ${file} does not look like a D1 database id`)
 
   // Without it the UI would answer at its bare hostname, to anyone who comes across the name
   const entryPath = env.ENTRY_PATH ?? ''
-  if (!entryPath) throw new Error(`ENTRY_PATH is not set in ${file}. \`make setup DEPLOY_ENV=${file}\` writes a new one and carries on from where a deployment is; or put a name of your own there that nobody would guess`)
+  if (!entryPath) throw new Error(`ENTRY_PATH is not set in ${file}. \`${makeCommand('setup', file)}\` writes a new one and carries on from where a deployment is; or put a name of your own there that nobody would guess`)
   if (!isEntryPath(entryPath)) throw new Error(`ENTRY_PATH in ${file} must be 8 to 64 letters, digits, dashes and underscores: it is one piece of an address, https://<UI_DOMAIN>/<ENTRY_PATH>`)
 
   // The same for the receiver, which would otherwise take requests from anyone at /alerts
   const ingestPath = env.INGEST_PATH ?? ''
-  if (!ingestPath) throw new Error(`INGEST_PATH is not set in ${file}. \`make setup DEPLOY_ENV=${file}\` writes a new one and carries on from where a deployment is; or put a name of your own there that nobody would guess. Hosts that already send alerts need the new address afterwards`)
+  if (!ingestPath) throw new Error(`INGEST_PATH is not set in ${file}. \`${makeCommand('setup', file)}\` writes a new one and carries on from where a deployment is; or put a name of your own there that nobody would guess. Hosts that already send alerts need the new address afterwards`)
   if (!isEntryPath(ingestPath)) throw new Error(`INGEST_PATH in ${file} must be 8 to 64 letters, digits, dashes and underscores: it is one piece of an address, https://<INGEST_DOMAIN>/<INGEST_PATH>/alerts`)
 
   // The receiver falls back to its default for a setting it cannot read, which would hide a typing
@@ -314,7 +339,7 @@ export function sharedWith(file: string, env: Record<string, string>, others: { 
   const ours = hostnames(env)
   for (const other of others) {
     if (id && id !== PLACEHOLDER && other.env.DATABASE_ID === id) {
-      return `${file} and ${other.file} have the same DATABASE_ID: two deployments on one database would share its accounts, keys and alerts. One of the two files was copied from the other. Start that one again from ${LOCAL_EXAMPLE} and put its two hostnames back in; \`make setup\` then makes it a database of its own`
+      return `${file} and ${other.file} have the same DATABASE_ID: two deployments on one database would share its accounts, keys and alerts. One of the two files was copied from the other. Start that one again from ${EXAMPLE_FILE} and put its two hostnames back in; \`make setup\` then makes it a database of its own`
     }
     const both = ours.find((name) => hostnames(other.env).includes(name))
     if (both) return `${both} is in both ${file} and ${other.file}. Each deployment is served from two hostnames of its own`
@@ -370,7 +395,7 @@ function check(file: string): DeployValues {
     if (found) throw new Error(`${path} has ${found}. That file is committed: move the value to ${file} and put the example back`)
   }
   suffixOf(file)
-  if (!existsSync(resolve(ROOT, file))) throw new Error(`${file} is missing. For a new deployment, run \`make setup DEPLOY_ENV=${file}\`: it writes the file and says what to put in it`)
+  if (!existsSync(resolve(ROOT, file))) throw new Error(`${file} is missing. For a new deployment, run \`${makeCommand('setup', file)}\`: it writes the file and says what to put in it`)
   const env = readFile(file)
   const values = readValues(env, file)
   const shared = sharedWith(file, env, otherDeployments(file, readdirSync(ROOT), (name) => readFileSync(resolve(ROOT, name), 'utf8')))
@@ -395,7 +420,7 @@ if (import.meta.main) {
   try {
     // every command but `built` is about one deployment, and is told which
     let chosen: string | undefined
-    const file = () => (chosen ??= deployFile(process.env.DEPLOY_ENV, readdirSync(ROOT), process.env.MAKE_GOAL))
+    const file = () => (chosen ??= deployFile(process.env, readdirSync(ROOT), process.env.MAKE_GOAL))
     if (command === 'check') {
       check(file())
       noteOldLines(file())

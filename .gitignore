@@ -29,7 +29,7 @@ logs
 # Local values of the Workers' secrets (see .dev.vars.example)
 .dev.vars
 
-# What is yours about a deployment (see deploy.local.env.example; one file per deployment), and
+# What is yours about a deployment (see deploy.env.example; one file per deployment), and
 # the configs generated from it
 deploy.*.env
 wrangler.deploy.json
