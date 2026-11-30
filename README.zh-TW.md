@@ -26,7 +26,7 @@ httpdog (db-01)  ──┘   已簽章             驗證、儲存              
 
 - **不用顧機器。** 兩個 Cloudflare Worker 加一個 D1 資料庫。沒有主機要租、要更新、要備份。
 - **一個指令部署。** `make setup` 會帶你登入、建立資料庫、上傳兩個 Worker,並建立你的帳號。
-- **資料是你的。** 整套都在你的 Cloudflare 帳號裡。告警的內容來自你的 access log,不會送到別的地方。
+- **資料是你的。** 整套都在你的 Cloudflare 帳號裡。告警的內容來自你的 access log,只留在帳號裡:選用的 Email 通知只會說來了幾則、從哪裡來。
 - **每一則告警都經過驗證。** 每則告警都帶 HMAC 簽章,驗證不過就拒絕。**rejected** 頁面會說明原因,所以 secret 填錯或時鐘不準,從介面上就看得出來。
 - **告警不容易漏接。** 接收端是獨立的小 Worker,和介面分開。介面更新出問題,也不會讓告警進不來。
 - **什麼都找不到。** 沒去過 `make setup` 給你的那個網址的瀏覽器,在這個主機名稱上得到的都是「not found」:沒有登入頁、沒有標題、沒有檔案。接收端只在一個沒有人猜得到的網址上收告警,其他網址一律回「not found」。
@@ -112,13 +112,14 @@ notifiers:
 - **進不去。** `make admin NAME=you` 可以替帳號設定新密碼。
 - **告警保留多久。** 365 天。要更改的話,在 `deploy.local.env` 設定 `RETENTION_DAYS` 再執行 `make deploy-ingest`;`0` 代表永久保留。
 - **Log。** `make tail-ingest` 與 `make tail-ui` 可以即時看兩個 Worker 的 log。
+- **Email。** 預設關閉:打開之後,告警進來幾秒內寄出一封信,之後最多一分鐘一封,信裡只有數量與連結。設定方式:[Email 通知](docs/deploying.zh-TW.md#email-通知)。
 
 ## 更多說明
 
 | 文件 | 內容 |
 |---|---|
-| [docs/deploying.zh-TW.md](docs/deploying.zh-TW.md) | `make setup` 做了什麼、自訂網域、多套部署、設定、Cloudflare 的限制 |
-| [docs/how-it-works.zh-TW.md](docs/how-it-works.zh-TW.md) | 為什麼分成兩個 Worker、簽章金鑰的細節、接收端的回應、儲存的內容、安全性 |
+| [docs/deploying.zh-TW.md](docs/deploying.zh-TW.md) | `make setup` 做了什麼、自訂網域、多套部署、設定、Email 通知、Cloudflare 的限制 |
+| [docs/how-it-works.zh-TW.md](docs/how-it-works.zh-TW.md) | 為什麼分成兩個 Worker、簽章金鑰的細節、接收端的回應、儲存的內容、通知怎麼寄出、安全性 |
 | [docs/development.zh-TW.md](docs/development.zh-TW.md) | 在本機執行、檔案位置、驗證過的範圍 |
 
 ## 安全性與授權

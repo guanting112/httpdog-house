@@ -10,10 +10,14 @@
 //      that lets a browser in, and the one address the receiver takes alerts at)
 //   2. create the D1 database and note its id in deploy.local.env
 //   3. create the tables
-//   4. upload the receiver, at its hostname
-//   5. build and upload the UI, at its hostname
-//   6. give both Workers the same new SECRETS_KEY
-//   7. make the first admin
+//   4. with email notifications on (NOTIFY_FROM and NOTIFY_TO in the file), create their queue
+//   5. upload the receiver, at its hostname
+//   6. build and upload the UI, at its hostname
+//   7. give both Workers the same new SECRETS_KEY
+//   8. make the first admin
+//
+// `bun scripts/setup.ts queue` does step 4 alone, for `make deploy`: a deployment that turns
+// notifications on later needs the queue before its receiver is uploaded.
 //
 // The file is the one scripts/deploy-config.ts reads; with DEPLOY_ENV=deploy.<name>.env it sets
 // up another deployment in the same account, whose Workers and database end in -<name>. After
@@ -23,7 +27,7 @@ import { closeSync, constants, existsSync, openSync, readdirSync, readFileSync, 
 import { resolve } from 'node:path'
 import { USERNAME } from '../server/utils/password'
 import { isEntryPath, newEntryPath } from '../shared/door'
-import { deploymentNames, entryUrl, HOSTNAMES_NEEDED, INGEST_DEPLOY, ingestUrl, LOCAL, LOCAL_EXAMPLE, otherDeployments, parseEnv, readDomains, readSuffix, ROOT, sharedWith, suffixOf, UI_DEPLOY } from './deploy-config'
+import { deploymentNames, entryUrl, HOSTNAMES_NEEDED, INGEST_DEPLOY, ingestUrl, LOCAL, LOCAL_EXAMPLE, otherDeployments, parseEnv, readDomains, readNotify, readSuffix, ROOT, sharedWith, suffixOf, UI_DEPLOY } from './deploy-config'
 
 const WRANGLER = ['bunx', 'wrangler']
 const MAKE = ['make', '--no-print-directory']
@@ -115,6 +119,35 @@ export function readLogin(whoamiJson: string): Login | undefined {
 }
 
 /**
+ * The queue of email notifications, made unless the account has it. The receiver's config names
+ * it, and uploading the receiver fails while it does not exist. A queue has no secret in it and
+ * nothing to lose, so there is nothing to ask before making one
+ */
+export async function ensureQueue(shell: Shell, name: string): Promise<void> {
+  const info = await shell.capture([...WRANGLER, 'queues', 'info', name, '-c', INGEST_DEPLOY])
+  if (info.code === 0) {
+    shell.log(`the queue ${name} is there already`)
+    return
+  }
+  // anything but "it is not there" (no network, no login) is said as it is, not answered with a create
+  if (!`${info.stdout}\n${info.stderr}`.includes('does not exist')) {
+    throw new SetupError(`Could not look up the queue ${name}.\n${info.stderr.trim()}`)
+  }
+  const created = await shell.run([...WRANGLER, 'queues', 'create', name, '-c', INGEST_DEPLOY])
+  if (created.code !== 0) throw new SetupError(`Could not create the queue ${name}.`)
+}
+
+/**
+ * The queue of a deployment's email notifications, when they are on; nothing when they are off.
+ * `make deploy` runs this before it uploads the receiver
+ */
+export async function notifyQueue(shell: Shell, file = LOCAL): Promise<void> {
+  const env = parseEnv(shell.read(file) ?? '')
+  if (!readNotify(env, file)) return
+  await ensureQueue(shell, deploymentNames(readSuffix(file, env)).queue)
+}
+
+/**
  * Said when another deployment's file is written: the file's name is the deployment's name, and
  * it is written down nowhere else
  */
@@ -124,7 +157,7 @@ export function namedAfter(file: string, suffix: string): string {
 }
 
 /** The file of the deployment to set up: deploy.local.env, unless DEPLOY_ENV names another */
-export async function setup(shell: Shell, file = LOCAL): Promise<{ ui: string; receiver: string }> {
+export async function setup(shell: Shell, file = LOCAL): Promise<{ ui: string; receiver: string; notify: boolean }> {
   const nothingYet = (error: unknown) => new SetupError(`Nothing was set up yet.\n\n${error instanceof Error ? error.message : error}`)
   // The file's name first: it names the deployment, and a name of another shape is not one Git ignores
   let suffix: string | undefined
@@ -155,19 +188,21 @@ export async function setup(shell: Shell, file = LOCAL): Promise<{ ui: string; r
     throw new SetupError(`Nothing was set up yet.\n\n${message}${note}\n\nThen run \`make setup\` again.`)
   }
   // What else the checkout alone can tell, before Cloudflare is looked at: a NAME_SUFFIX of an
-  // older file that disagrees with the file's name, and a file that shares a database or a hostname
-  // with another deployment's file
+  // older file that disagrees with the file's name, a file that shares a database or a hostname
+  // with another deployment's file, and the addresses of email notifications
+  let notify: boolean
   try {
     suffix = readSuffix(file, values())
     const shared = sharedWith(file, values(), otherDeployments(file, shell.files(), shell.read))
     if (shared) throw new Error(shared)
+    notify = readNotify(values(), file) !== undefined
   } catch (error) {
     throw nothingYet(error)
   }
   const names = deploymentNames(suffix)
 
   let step = 0
-  const say = (title: string) => shell.log(`\n[${++step}/7] ${title}`)
+  const say = (title: string) => shell.log(`\n[${++step}/8] ${title}`)
   const must = async (command: string[], failure: string) => {
     const result = await shell.run(command)
     if (result.code !== 0) throw new SetupError(failure)
@@ -237,11 +272,12 @@ export async function setup(shell: Shell, file = LOCAL): Promise<{ ui: string; r
     existing = databases.find(({ name }) => name === names.database)?.uuid
     database = existing ? 'one the account already has, used as it is' : 'to be created'
   }
-  const width = Math.max(names.ui.length, names.ingest.length, names.database.length)
+  const width = Math.max(names.ui.length, names.ingest.length, names.database.length, notify ? names.queue.length : 0)
   shell.log(`${file}:`)
   shell.log(`  ${names.ui.padEnd(width)}  the UI, at ${domains.uiDomain}`)
   shell.log(`  ${names.ingest.padEnd(width)}  the receiver, at ${domains.ingestDomain}`)
   shell.log(`  ${names.database.padEnd(width)}  the database, ${database}`)
+  if (notify) shell.log(`  ${names.queue.padEnd(width)}  the queue of email notifications, made if the account does not have it`)
   const answer = shell.ask(`Logged in as ${login.email}. Set up httpdog-house in "${target.name}"? (y/n): `)
   if (answer === null) throw new SetupError('There is no terminal to confirm the account on, so nothing was done. Run `make setup` in a terminal.')
   if (!/^y(es)?$/i.test(answer.trim())) {
@@ -284,6 +320,16 @@ export async function setup(shell: Shell, file = LOCAL): Promise<{ ui: string; r
 
   say('Tables')
   await must([...MAKE, 'db-migrate'], `Could not create the tables. ${again}`)
+
+  // Before the receiver: its config names the queue, and uploading it fails without one
+  say('Email notifications')
+  if (notify) {
+    await ensureQueue(shell, names.queue).catch((error: Error) => {
+      throw new SetupError(`${error.message} ${again}`)
+    })
+  } else {
+    shell.log(`off: NOTIFY_FROM and NOTIFY_TO in ${file} are empty (docs/deploying.md, "Email notifications")`)
+  }
 
   // Cloudflare makes the DNS record and the certificate of each hostname as its Worker is uploaded
   say('Receiver')
@@ -335,8 +381,22 @@ export async function setup(shell: Shell, file = LOCAL): Promise<{ ui: string; r
   return {
     ui: entryUrl({ uiDomain: domains.uiDomain, entryPath: values().ENTRY_PATH! }),
     receiver: ingestUrl({ ingestDomain: domains.ingestDomain, ingestPath: values().INGEST_PATH! }),
+    notify,
   }
 }
+
+/**
+ * Said at the end when notifications are on. Two things only a person can do, in the dashboard:
+ * Cloudflare has them in no command that setup could run
+ */
+export const NOTIFY_NOTE = `  Email notifications are on. Before the first one can arrive, in the Cloudflare dashboard
+  (Compute > Email Service):
+    - under Email Sending, onboard the domain of NOTIFY_FROM. If that domain has no DMARC record,
+      this adds one with p=reject, and mail that other services send in the domain's name may then
+      be turned away: \`dig +short TXT _dmarc.<domain>\` shows whether it has one
+    - under Email Routing > Destination Addresses, add NOTIFY_TO, then open the email Cloudflare
+      sends there and verify it
+  Then \`make notify-test SECRET=<a key's secret> INSTANCE=<a name it lists>\` sends an alert through.`
 
 /**
  * Throws away what was typed before a question was asked. The steps take a while, and an Enter
@@ -385,9 +445,16 @@ export function terminal(): Shell {
   }
 }
 
-if (import.meta.main) {
+if (import.meta.main && process.argv[2] === 'queue') {
   try {
-    const { ui, receiver } = await setup(terminal(), LOCAL)
+    await notifyQueue(terminal(), LOCAL)
+  } catch (error) {
+    console.error(`error: ${error instanceof Error ? error.message : error}`)
+    process.exit(1)
+  }
+} else if (import.meta.main) {
+  try {
+    const { ui, receiver, notify } = await setup(terminal(), LOCAL)
     console.log('\nDone.')
     console.log(`  Sign in:         ${ui}`)
     console.log(`  httpdog POSTs:   ${receiver}`)
@@ -399,6 +466,7 @@ if (import.meta.main) {
     console.log('  A new hostname can take a minute or two to answer, while its certificate is made.')
     console.log('  Next: on the keys page, make a key and follow "set up a host".')
     console.log('  Later: `git pull && make deploy` brings a deployment up to date.')
+    if (notify) console.log(`\n${NOTIFY_NOTE}`)
   } catch (error) {
     // A SetupError, or what deploy-config.ts says about a value in the file
     console.error(`\nerror: ${error instanceof Error ? error.message : error}`)

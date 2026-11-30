@@ -4,6 +4,16 @@ Notable changes in each version. A version is a tag on `main`, such as `v0.1.0`,
 
 ## [Unreleased]
 
+### Added
+
+- Email notifications, off until a deployment turns them on with `NOTIFY_FROM` and `NOTIFY_TO` in its file. An email goes out within seconds of an alert, and after that at most one a minute, with the number of alerts from each instance and rule and links to them, never what the requests held. Cloudflare's Email Service sends them to an address verified in the account. The receiver rings a doorbell on a queue after it stores an alert, the UI Worker sends the email, and a timer every minute catches what a doorbell missed. See [docs/deploying.md](docs/deploying.md#email-notifications).
+- `make notify-test SECRET=... INSTANCE=...` sends one signed alert to the deployed receiver, to see it through to the email.
+- A new table, `notify_state`, which `make deploy` creates. It stays empty while notifications are off.
+
+### Changed
+
+- `make deploy` and `make setup` make the queue of email notifications when they are on and the account does not have it, before the receiver is uploaded. With notifications off, nothing about a deployment changes.
+
 ## [0.2.0] - 2026-11-19
 
 The deployed Workers behave the same as in 0.1.2. Another deployment in the same account is now named by its file instead of by `NAME_SUFFIX`, hence 0.2.0: a file whose `NAME_SUFFIX` is not its name stops until it is renamed. A single deployment in `deploy.local.env` goes on as before.

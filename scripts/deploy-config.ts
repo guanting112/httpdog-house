@@ -12,6 +12,7 @@
 //   bun scripts/deploy-config.ts ui              check, then put the values into .output/server/wrangler.json
 //   bun scripts/deploy-config.ts database-name   print the name to create the database with
 //   bun scripts/deploy-config.ts entry           print the two addresses: to sign in at, and for httpdog to send to
+//   bun scripts/deploy-config.ts receiver-url    print the address httpdog sends to, alone (make notify-test)
 //
 // One file is one deployment, and the file's name is the deployment's name: deploy.local.env has
 // the plain names, and deploy.<name>.env, another deployment in the same Cloudflare account, has
@@ -57,6 +58,8 @@ export interface DeployValues {
   /** Settings of the receiver, as the whole numbers they are written as; undefined leaves the default of ingest/wrangler.jsonc */
   retentionDays?: string
   maxSkewSecs?: string
+  /** Email notifications: who they come from and who they go to. Undefined when they are off */
+  notify?: { from: string; to: string }
 }
 
 export interface WranglerConfig {
@@ -197,8 +200,29 @@ export function readValues(env: Record<string, string>, file = LOCAL): DeployVal
   const retentionDays = wholeNumber('RETENTION_DAYS', 0, 'the days an alert is kept, or 0 to keep alerts forever')
   const maxSkewSecs = wholeNumber('MAX_SKEW_SECS', 1, "the seconds a request's timestamp may be from the receiver's clock")
 
-  return { databaseId, suffix, uiDomain, ingestDomain, entryPath, ingestPath, retentionDays, maxSkewSecs }
+  return { databaseId, suffix, uiDomain, ingestDomain, entryPath, ingestPath, retentionDays, maxSkewSecs, notify: readNotify(env, file) }
 }
+
+/** One address, as an email's From or To takes it: no name, no brackets, no list */
+const EMAIL_ADDRESS = /^[^\s@<>(),;:"\\[\]]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i
+
+/**
+ * Email notifications: on with both addresses, off with neither. Read on its own by
+ * scripts/setup.ts, which makes the queue they need
+ */
+export function readNotify(env: Record<string, string>, file = LOCAL): DeployValues['notify'] {
+  const from = env.NOTIFY_FROM ?? ''
+  const to = env.NOTIFY_TO ?? ''
+  if (!from && !to) return undefined
+  if (!from || !to) throw new Error(`Email notifications need both NOTIFY_FROM and NOTIFY_TO in ${file}, or neither: ${from ? 'NOTIFY_TO' : 'NOTIFY_FROM'} is empty`)
+  for (const [name, value] of [['NOTIFY_FROM', from], ['NOTIFY_TO', to]] as const) {
+    if (!EMAIL_ADDRESS.test(value)) throw new Error(`${name} in ${file} must be one email address alone, like alerts@example.com`)
+  }
+  return { from, to }
+}
+
+/** The queue of a deployment's email notifications: named after its database, as the Workers are after theirs */
+const notifyQueue = (databaseName: string | undefined, suffix: string | undefined) => withSuffix(`${databaseName}-notify`, suffix)
 
 /** A copy of a Worker's config with the values in place of the examples */
 export function applyValues(config: WranglerConfig, values: DeployValues, worker: Worker): WranglerConfig {
@@ -224,9 +248,23 @@ export function applyValues(config: WranglerConfig, values: DeployValues, worker
       ...(values.maxSkewSecs ? { MAX_SKEW_SECS: values.maxSkewSecs } : {}),
     }
   }
+  // Email notifications: the receiver rings the doorbell on the deployment's queue, and the UI
+  // reads what is new and sends the email, on a message or once a minute (server/plugins/notify.ts).
+  // The UI's binding can send from the one address to the other, and to nobody else
+  if (values.notify) {
+    const queue = notifyQueue(config.d1_databases?.[0]?.database_name, suffix)
+    if (worker === 'ui') {
+      result.vars = { ...result.vars, NOTIFY_FROM: values.notify.from, NOTIFY_TO: values.notify.to, UI_ORIGIN: `https://${values.uiDomain}` }
+      result.send_email = [{ name: 'EMAIL', allowed_sender_addresses: [values.notify.from], allowed_destination_addresses: [values.notify.to] }]
+      result.queues = { consumers: [{ queue, max_batch_size: 100, max_batch_timeout: 1 }] }
+      result.triggers = { crons: ['* * * * *'] }
+    } else {
+      result.queues = { producers: [{ binding: 'NOTIFY', queue }] }
+    }
+  }
   // A Custom Domain: Cloudflare makes the DNS record and the certificate for the hostname. The
   // Worker answers there and nowhere else, so its workers.dev address and preview addresses are off
-  result.routes = [{ pattern: worker === 'ui' ? values.uiDomain : values.ingestDomain, custom_domain: true }]
+  result.routes =[{ pattern: worker === 'ui' ? values.uiDomain : values.ingestDomain, custom_domain: true }]
   result.workers_dev = false
   result.preview_urls = false
   return result
@@ -282,6 +320,10 @@ export function leak(config: WranglerConfig): string | null {
   if (config.vars?.INGEST_URL !== undefined && !config.vars.INGEST_URL.includes('.example.')) return 'a real INGEST_URL'
   if (config.vars?.ENTRY_PATH !== undefined) return 'an entry path'
   if (config.vars?.INGEST_PATH !== undefined) return "the receiver's path"
+  // Only a deployment's generated config has these: they carry its two email addresses, and a
+  // clone that had them would try to bind to a queue it does not have
+  if (config.send_email !== undefined || config.queues !== undefined) return 'email notifications'
+  if (['NOTIFY_FROM', 'NOTIFY_TO', 'UI_ORIGIN'].some((name) => config.vars?.[name] !== undefined)) return 'email notifications'
   return null
 }
 
@@ -294,12 +336,13 @@ function readLocal(): Record<string, string> {
 }
 
 /** The names a deployment has in the account: the committed ones, plus the suffix */
-export function deploymentNames(suffix: string | undefined): { ui: string; ingest: string; database: string } {
+export function deploymentNames(suffix: string | undefined): { ui: string; ingest: string; database: string; queue: string } {
   const ui = readTemplate(UI_TEMPLATE)
   return {
     ui: withSuffix(ui.name, suffix) ?? '',
     ingest: withSuffix(readTemplate(INGEST_TEMPLATE).name, suffix) ?? '',
     database: withSuffix(ui.d1_databases?.[0]?.database_name, suffix) ?? '',
+    queue: notifyQueue(ui.d1_databases?.[0]?.database_name, suffix) ?? '',
   }
 }
 
@@ -345,13 +388,17 @@ if (import.meta.main) {
       const ingest = applyValues(readTemplate(INGEST_TEMPLATE), values, 'ingest')
       // Said every time: with more than one deployment, this is how to see which one is about to change
       // (the entry path is left out: this line ends up in scrollback and in pasted logs)
-      console.log(`${LOCAL}: ${ui.name} at ${values.uiDomain}, ${ingest.name} at ${values.ingestDomain}, database ${ingest.d1_databases?.[0]?.database_name}`)
+      // (and the addresses of email notifications: whether they are on is enough here)
+      const notify = values.notify ? ', email notifications on' : ''
+      console.log(`${LOCAL}: ${ui.name} at ${values.uiDomain}, ${ingest.name} at ${values.ingestDomain}, database ${ingest.d1_databases?.[0]?.database_name}${notify}`)
       write(UI_DEPLOY, ui)
       write(INGEST_DEPLOY, ingest)
     } else if (command === 'entry') {
       const values = check()
       console.log(`sign in:        ${entryUrl(values)}`)
       console.log(`httpdog POSTs:  ${ingestUrl(values)}`)
+    } else if (command === 'receiver-url') {
+      console.log(ingestUrl(check()))
     } else if (command === 'database-name') {
       console.log(databaseName(readSuffix(LOCAL, existsSync(resolve(ROOT, LOCAL)) ? readLocal() : {})))
     } else if (command === 'built') {
@@ -364,7 +411,7 @@ if (import.meta.main) {
       // again here, so that a config built some other way is not uploaded with its files in the open
       write(UI_BUILT, applyValues(behindTheDoor(built), values, 'ui'))
     } else {
-      throw new Error('usage: bun scripts/deploy-config.ts check | configs | built | ui | database-name | entry')
+      throw new Error('usage: bun scripts/deploy-config.ts check | configs | built | ui | database-name | entry | receiver-url')
     }
   } catch (error) {
     console.error(`error: ${error instanceof Error ? error.message : error}`)

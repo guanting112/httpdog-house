@@ -58,15 +58,23 @@ help: ## List every target
 
 # setup is safe to run again: each step looks at what is there and does only what is missing
 # (scripts/setup.ts). With DEPLOY_ENV=deploy.<name>.env it sets up another deployment
-.PHONY: setup deploy entry
+.PHONY: setup deploy entry notify-test
 setup: install ## The first time: log in, create the database, upload both Workers, set their key, make an admin
 	@$(BUN) scripts/setup.ts
 
-deploy: check db-migrate deploy-ingest deploy-ui ## Every time after: check, update the tables, upload both Workers
+deploy: check db-migrate notify-queue deploy-ingest deploy-ui ## Every time after: check, update the tables, upload both Workers
 
 # The two hostnames alone answer "not found". These are the addresses that do not
 entry: ## Show the two addresses: to sign in at, and for httpdog to send to
 	@$(DEPLOY_CONFIG) entry
+
+# One alert, signed with a key's secret, to the deployed receiver: through the whole way an alert
+# goes, the email included when notifications are on. It is stored like any other
+notify-test: ## Send one test alert to the deployed receiver: make notify-test SECRET=... INSTANCE=web-01
+	@[ -n "$(SECRET)" ] && [ -n "$(INSTANCE)" ] || { echo "usage: make notify-test SECRET=<a key's secret> INSTANCE=<a name the key lists>"; exit 1; }
+	@url=$$($(DEPLOY_CONFIG) receiver-url) || exit 1; \
+	  HTTPDOG_WEBHOOK_SECRET='$(SECRET)' $(BUN) scripts/send-test-alert.ts "$$url" '$(INSTANCE)' notify-test
+	@echo "  With email notifications on, an email should arrive within seconds. If none does, \`make tail-ui\` says why."
 
 ##@ Local development
 
@@ -137,7 +145,7 @@ dry-run: build ## Bundle both Workers and check both configs without uploading a
 
 ##@ Cloudflare, one step at a time (setup does these for you)
 
-.PHONY: login whoami db-create check-config deploy-config db-migrate secrets admin
+.PHONY: login whoami db-create check-config deploy-config db-migrate notify-queue secrets admin
 login: ## Log in to Cloudflare (opens the browser)
 	$(WRANGLER) login
 
@@ -161,6 +169,11 @@ deploy-config: ## Write both Workers' real configs (wrangler.deploy.json) from d
 
 db-migrate: deploy-config ## Create or update the tables in the real database (migrations/)
 	$(WRANGLER) d1 migrations apply $(DB) --remote -c $(INGEST_DEPLOY)
+
+# With email notifications on, the receiver's config names their queue, and uploading the receiver
+# fails until it exists. Does nothing with notifications off, or when the queue is there
+notify-queue: deploy-config ## Create the queue of email notifications, if they are on and it is missing
+	@$(BUN) scripts/setup.ts queue
 
 # The key is generated here, handed to both Workers and kept nowhere else. Nobody needs to know it.
 # Setting a new one makes the signing secrets already stored unreadable, hence the check.

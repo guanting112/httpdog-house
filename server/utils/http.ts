@@ -1,6 +1,6 @@
 // What every API handler needs: the Worker's bindings, a way to refuse, and a careful reading of input.
 
-import type { D1Database, RateLimit } from '@cloudflare/workers-types'
+import type { D1Database, RateLimit, SendEmail } from '@cloudflare/workers-types'
 import type { H3Event } from 'h3'
 import type { ApiErrorData, SessionUser } from '#shared/api'
 
@@ -15,6 +15,14 @@ export interface UiEnv {
   LOGIN_LIMITER?: RateLimit
   /** The one path that lets a browser in (server/middleware/01.door.ts). Absent on a machine, set in every deployment */
   ENTRY_PATH?: string
+  /**
+   * Email notifications (server/plugins/notify.ts): the binding that sends, who from, who to, and
+   * the UI's own https://<UI_DOMAIN> for the links. All present when a deployment has them on, none otherwise
+   */
+  EMAIL?: SendEmail
+  NOTIFY_FROM?: string
+  NOTIFY_TO?: string
+  UI_ORIGIN?: string
 }
 
 declare module 'h3' {

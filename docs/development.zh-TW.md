@@ -32,11 +32,12 @@ HTTPDOG_WEBHOOK_URL=http://127.0.0.1:8788/alerts HTTPDOG_WEBHOOK_SECRET=<那組 
 
 | 路徑 | 內容 |
 |---|---|
-| `ingest/src/receiver.ts` | 整個接收端:驗證、儲存、記錄拒絕、每日清理 |
+| `ingest/src/receiver.ts` | 整個接收端:驗證、儲存、記錄拒絕、按 Email 通知的門鈴、每日清理 |
 | `ingest/wrangler.jsonc` | 接收端的 Worker:資料庫、設定、每日排程 |
 | `server/api/` | 介面的 API。`auth/` 是登入,`admin/` 需要 admin |
 | `server/middleware/` | `01.door.ts`:沒去過登入網址的瀏覽器,什麼都不會得到回應。`guard.ts`:誰可以呼叫什麼 |
 | `server/plugins/page-headers.ts` | 頁面的 Content-Security-Policy |
+| `server/notify/`、`server/plugins/notify.ts` | Email 通知:有哪些新告警、是不是該寄了(`digest.ts`)、信件內容(`message.ts`),以及在收到 queue 訊息與每分鐘一次時執行它們的 plugin。`server/notify/` 不用自動匯入,所以測試可以直接載入 |
 | `server/utils/` | Session、密碼、輸入檢查 |
 | `shared/` | 兩個 Worker 共用的程式:`crypto.ts`、`instances.ts`,以及 `api.ts` 裡的型別。`door.ts` 只有介面在用,放在這裡是因為它不需要 Nuxt 的任何東西,腳本也會用到 |
 | `app/pages/` | 一個頁面一個檔案 |
@@ -57,7 +58,7 @@ HTTPDOG_WEBHOOK_URL=http://127.0.0.1:8788/alerts HTTPDOG_WEBHOOK_SECRET=<那組 
 給修改這個專案的人:
 
 - **要與 httpdog 保持一致。** 請求內容、標頭與簽章是 httpdog 的對外介面(`docs/webhook.md`、`src/notify.rs`)。`test/shared.test.ts` 用 httpdog 自己測試用的同一組向量檢查簽章。
-- **更新 wrangler。** 它的版本是釘住的,Dependabot 會提議新版本。`scripts/setup.ts` 倚賴它的三個行為,這些是在 4.163.0 的原始碼裡確認的,而測試用的是替身,不會測到:`d1 list --json` 會印出含 `uuid` 與 `name` 的清單;`d1 create --update-config=false` 不會去改 `wrangler.jsonc`;`whoami --json` 會印出登入的是誰和他的帳號,沒有人登入時則以錯誤結束。升級前請重新確認。
+- **更新 wrangler。** 它的版本是釘住的,Dependabot 會提議新版本。`scripts/setup.ts` 倚賴它的三個行為,這些是在 4.163.0 的原始碼裡確認的,而測試用的是替身,不會測到:`d1 list --json` 會印出含 `uuid` 與 `name` 的清單;`d1 create --update-config=false` 不會去改 `wrangler.jsonc`;`whoami --json` 會印出登入的是誰和他的帳號,沒有人登入時則以錯誤結束;`queues info <名稱>` 在帳號有這個 queue 時成功,沒有時會說 `Queue "<名稱>" does not exist`(`queues list` 沒有 `--json`)。升級前請重新確認。
 - **改動走 pull request。** CodeQL 會在 pull request 合併之前檢查它,這也是 OpenSSF Scorecard 認定的靜態分析:直接推到 `main` 的 commit 是事後才分析的,不會被計入。`check`、`fuzz` 與 CodeQL 都通過才合併。
 - **Workflow。** Action 一律釘在 commit SHA,每個 workflow 只要求它用得到的權限。它們都沒有 Cloudflare 的憑證,所以都不會部署。只有 `release.yml` 會寫入 repo:它在 release 發布之後上傳檔案,所以 repo 的 immutable releases 設定要保持關閉。
 - **檔案也在門後面。** 這需要兩件事,少了任何一件 `make deploy-ui` 都會拒絕上傳。一是 `wrangler.jsonc` 裡的 `run_worker_first`,否則 Cloudflare 會自己把 `public/` 的檔案交出去。二是這些檔案的綁定不能叫 `ASSETS`:Nitro 的 Worker 進入點只要看到這個名稱的綁定,就會在任何 middleware 執行之前把檔案交給來要的人,而且不管 `wrangler.jsonc` 怎麼寫,Nitro 都會把這個名稱寫進它產生的設定檔。所以 `bun run build` 會在之後把它改名為 `FILES`(`scripts/deploy-config.ts built`),由門自己把檔案交回去。更新 Nuxt 或 Nitro 之後,請用 `make preview` 確認沒有 cookie 時拿不到檔案。
@@ -74,8 +75,8 @@ HTTPDOG_WEBHOOK_URL=http://127.0.0.1:8788/alerts HTTPDOG_WEBHOOK_SECRET=<那組 
 
 **測試**
 
-- `make check`:型別檢查,以及 110 個測試。其中 89 個是單元測試:簽章(httpdog 自己的測試向量)、加密、密碼、樣式比對、門、用真的資料表結構測接收端(接受、重複送達、每一種拒絕原因、每日清理)、從 `deploy.local.env` 產生的設定檔,以及 `make setup` 的每一步(對象是只存在於測試裡的帳號)。
-- 另外 21 個是 `test/fuzz.test.ts` 裡的性質,在 `make check` 中每個用 200 組產生出來的輸入去試,在 `make fuzz` 中是 20,000 組:接收端(沒有簽章的請求不會被存下來、不會得到錯誤回應,已簽章的告警不論欄位裡放什麼都只存一次)、簽章、secret 的加密、instance 樣式、頁面上顯示的文字,以及 `deploy.local.env`。最初幾次執行找到三個問題,都已修正:會反轉文字方向的 U+061C 原本會照原樣顯示;已簽章的告警裡像 `1e300` 這樣的數字原本會被當成時間存下來;值裡的 `$` 或 `\r` 原本可能讓寫進 `deploy.local.env` 的值走樣。
+- `make check`:型別檢查,以及 160 個測試。其中 136 個是單元測試:簽章(httpdog 自己的測試向量)、加密、密碼、樣式比對、門、用真的資料表結構測接收端(接受、重複送達、每一種拒絕原因、門鈴、每日清理)、用真的資料表結構測 Email 通知(第一次執行、新告警寫成一封信、兩封之間的一分鐘、同時執行兩次、信被拒絕、信裡可以寫什麼)、從 `deploy.local.env` 產生的設定檔,以及 `make setup` 的每一步(對象是只存在於測試裡的帳號)。
+- 另外 24 個在 `test/fuzz.test.ts`:23 個性質,在 `make check` 中每個用 200 組產生出來的輸入去試,在 `make fuzz` 中是 20,000 組,另外一個是某個性質找到的輸入。範圍包括接收端(沒有簽章的請求不會被存下來、不會得到錯誤回應,已簽章的告警不論欄位裡放什麼都只存一次)、簽章、secret 的加密、instance 樣式、頁面上顯示的文字、通知信的內容,以及 `deploy.local.env`。最初幾次執行找到三個問題,都已修正:會反轉文字方向的 U+061C 原本會照原樣顯示;已簽章的告警裡像 `1e300` 這樣的數字原本會被當成時間存下來;值裡的 `$` 或 `\r` 原本可能讓寫進 `deploy.local.env` 的值走樣。
 - 在 GitHub 上,每次 push 都執行:`check.yml`、`fuzz.yml`(每個性質 5,000 組輸入)、`codeql.yml`(沒有回報過任何問題)與 `scorecard.yml`。
 
 **在一台機器上**(macOS、wrangler 4.163.0,兩個 Worker 都跑在 wrangler 的本機執行環境裡)
@@ -92,4 +93,4 @@ HTTPDOG_WEBHOOK_URL=http://127.0.0.1:8788/alerts HTTPDOG_WEBHOOK_SECRET=<那組 
 - 從外面看門:沒有 cookie 時,`/`、`/login`、API、`/favicon.svg` 和錯的入口路徑得到的都是完全相同的 `404 not found`。入口網址回的是導向 `/login` 的重新導向,以及一個 `HttpOnly`、`Secure` 的 cookie;帶著它之後,頁面、API 與檔案都會回應。
 - 從外面看接收端:`/`、`/alerts`、`/health` 和錯的路徑都回 `404 not found`;在它的位址上,`/health` 回 `200`、`GET` 回 `405`。
 - 唯一的例外是 `/robots.txt`:這個網域有 Cloudflare 自己提供的 robots.txt,所以陌生人在兩個主機名稱上拿到的是它,不是 `not found`。見[登入網址](deploying.zh-TW.md#登入網址)。
-- **沒有驗證**:免費方案(登入需要的 CPU 時間)、登入的速率限制、每日清理,以及第二套部署(`deploy.<名字>.env`)。
+- **沒有驗證**:免費方案(登入需要的 CPU 時間)、登入的速率限制、每日清理、第二套部署(`deploy.<名字>.env`),以及 Email 通知。

@@ -32,10 +32,11 @@ INGEST_DOMAIN=hook.example.com     # httpdog POST 的地方:https://hook.example
 | 1. Cloudflare 帳號 | 這台機器還沒登入的話,`wrangler login` 會開啟瀏覽器。接著它會顯示登入的是誰、是哪個帳號,列出要建立或使用的兩個 Worker 與資料庫,以及它們的主機名稱,並詢問你。回答的不是 yes 就會停下來,什麼都不會建立。登入的身分可以使用多個帳號時,必須指定其中一個:`CLOUDFLARE_ACCOUNT_ID=<id> make setup`。回答 yes 之後,如果 `deploy.local.env` 還沒有 `ENTRY_PATH` 與 `INGEST_PATH`,它會各寫入一個新的 |
 | 2. 資料庫 | 建立 D1 資料庫 `httpdog-house`,並把它的 id 記在 `deploy.local.env`。帳號裡已經有同名的資料庫時,就直接使用它。檔案裡已經有 `DATABASE_ID` 時,它必須就是這個資料庫:這在步驟 1 詢問之前就會確認 |
 | 3. 資料表 | 套用 `migrations/`。wrangler 會先問你要不要繼續 |
-| 4. 接收端 | 把 ingest Worker 上傳到 `INGEST_DOMAIN`。Cloudflare 會建立這個主機名稱的 DNS 紀錄與憑證 |
-| 5. 介面 | build 並把 UI Worker 上傳到 `UI_DOMAIN`,做法相同 |
-| 6. 金鑰 | 產生 `SECRETS_KEY` 並設定到兩個 Worker。它用來加密資料庫裡的簽章 secret,不會存在其他地方,也沒有人需要知道它的內容 |
-| 7. 第一個管理員 | 問使用者名稱,再問兩次密碼。已經有管理員時會略過 |
+| 4. Email 通知 | 檔案裡有 `NOTIFY_FROM` 與 `NOTIFY_TO` 時,帳號裡還沒有通知用的 queue 就建立一個(見 [Email 通知](#email-通知))。沒有的話,會說明通知是關閉的 |
+| 5. 接收端 | 把 ingest Worker 上傳到 `INGEST_DOMAIN`。Cloudflare 會建立這個主機名稱的 DNS 紀錄與憑證 |
+| 6. 介面 | build 並把 UI Worker 上傳到 `UI_DOMAIN`,做法相同 |
+| 7. 金鑰 | 產生 `SECRETS_KEY` 並設定到兩個 Worker。它用來加密資料庫裡的簽章 secret,不會存在其他地方,也沒有人需要知道它的內容 |
+| 8. 第一個管理員 | 問使用者名稱,再問兩次密碼。已經有管理員時會略過 |
 
 重複執行是安全的。每一步都會先看現況,只做還缺的部分,所以失敗之後會從停下來的地方接著做;對已經完成的部署,它只會重新上傳兩個 Worker。
 
@@ -73,7 +74,7 @@ https://<INGEST_DOMAIN>/<INGEST_PATH>/alerts
 
 ## 之後每一次:`make deploy`
 
-`make deploy` 會跑檢查、更新資料表,並上傳兩個 Worker。`make deploy-ingest` 與 `make deploy-ui` 則各上傳一個。
+`make deploy` 會跑檢查、更新資料表;[Email 通知](#email-通知)打開而帳號裡還沒有它的 queue 時建立一個;最後上傳兩個 Worker。`make deploy-ingest` 與 `make deploy-ui` 則各上傳一個。
 
 ## 你自己的設定:`deploy.local.env`
 
@@ -86,6 +87,7 @@ https://<INGEST_DOMAIN>/<INGEST_PATH>/alerts
 | `ENTRY_PATH` | 登入網址的最後一段,見上方。由 `make setup` 填入,除非你自己設定了 |
 | `INGEST_PATH` | 接收端網址裡 `/alerts` 前面的那一段,見上方。由 `make setup` 填入,除非你自己設定了 |
 | `RETENTION_DAYS`、`MAX_SKEW_SECS` | 接收端的設定,見下方 |
+| `NOTIFY_FROM`、`NOTIFY_TO` | [Email 通知](#email-通知):兩個都留空就是關閉 |
 
 Git 會忽略這個檔案。兩個 `wrangler.jsonc` 有進版本控制,裡面一直是範例值;部署指令會把你的值寫進產生出來的設定檔(`wrangler.deploy.json`、`ingest/wrangler.deploy.json` 與 `.output/server/wrangler.json`),這些檔案 Git 也會忽略。如果有人把真的 id、網址或 route 寫進有進版本控制的設定檔,`make check-config` 會擋下部署。所以公開的 fork 不帶任何人的部署資料,你也可以從同一份 checkout 部署與 push。Secret 從來不在會進版本控制的檔案裡:`SECRETS_KEY` 是 Cloudflare secret,在本機則放在 `.dev.vars`。
 
@@ -108,7 +110,7 @@ make deploy DEPLOY_ENV=deploy.team-a.env    # 之後更新時使用
 - **這套部署的每個指令都要指定它的檔案。** 不指定 `DEPLOY_ENV` 時讀的是 `deploy.local.env`。`make setup` 在請你回答 yes 之前,會列出要建立或使用的兩個 Worker 與資料庫;其他會連到 Cloudflare 的指令,也都會先印出讀的是哪個檔案、要動的是哪兩個 Worker。
 - **不要改檔名。** 換了名字就是另一套部署,會有新的 Worker 與新的資料庫。
 - **從範例開始寫這個檔案**(`make setup` 就是這樣做的),不要複製另一套部署的檔案:那個檔案裡的 `DATABASE_ID` 是那一套的資料庫。checkout 裡有另一個檔案的 `DATABASE_ID` 相同,或用了同一個主機名稱時,這套部署的指令都會停下來;檔案裡的 `DATABASE_ID` 不是檔名對應的資料庫時,`make setup` 也會停下來。
-- **各套之間不共用任何東西**:主機名稱、`SECRETS_KEY`、登入的 rate limiter、帳號、金鑰與告警都是各自一份。Git 會忽略所有 `deploy.*.env`。
+- **各套之間不共用任何東西**:主機名稱、`SECRETS_KEY`、登入的 rate limiter、帳號、金鑰與告警都是各自一份;打開 Email 通知時,queue 也是各自一個(`httpdog-house-notify-team-a`)。Git 會忽略所有 `deploy.*.env`。
 
 把 checkout 裡的每一套部署都更新到最新:
 
@@ -135,6 +137,48 @@ make deploy-ingest
 
 改短之後,下一次每日清理就會生效,把已經太舊的告警刪掉。每一套部署有自己的設定。填的不是整數時部署會停下來,這樣打錯字就不會被當成預設值。
 
+## Email 通知
+
+預設關閉。打開之後,告警進來幾秒內就會寄出一封信;之後不管進來多少則,最多一分鐘一封。信裡寫的是哪個 instance、哪條規則來了幾則告警、在什麼時間,並附上連結:
+
+```
+Subject: [httpdog-house] 37 new alerts: web-01, web-02
+
+37 new alerts arrived between 2026-11-30 03:40:12 and 2026-11-30 03:44:58 UTC.
+
+  31  web-01  env-probe
+   4  web-01  login-bruteforce
+   2  web-02  overload
+
+The newest: https://alerts.example.com/alerts/18342
+All alerts: https://alerts.example.com/
+```
+
+信裡絕不會有請求的內容(message、group、log 那一行)。那些是陌生人寫的字,而從你自己網域寄出的信會被收件人相信。信裡也沒有登入網址的路徑:沒去過登入網址的瀏覽器點這些連結,一樣只會看到 "not found"。
+
+寄信的是 Cloudflare 的 Email Service,寄信功能目前是 beta。要先在 Cloudflare dashboard 的 **Compute > Email Service** 做兩件事:
+
+1. **在 Email Sending 底下 onboard 寄件地址的網域**,這個網域要在同一個 Cloudflare 帳號裡。Cloudflare 會在 `cf-bounce.<網域>` 底下加紀錄(MX、SPF、DKIM),不會動網域本身的 MX,所以這個網域現在收的信不受影響。**先查 DMARC:** 網域還沒有 DMARC 紀錄時,onboard 會加一筆 `p=reject`,之後其他服務用這個網域寄、但沒通過 SPF 或 DKIM 的信,會被拒收。`dig +short TXT _dmarc.<網域>` 有輸出,就表示已經有了。
+2. **在 Email Routing > Destination Addresses 加入收件地址**,再從 Cloudflare 寄到那裡的信完成驗證。寄給已驗證的地址,每種方案都免費。
+
+然後把兩個地址寫進 `deploy.local.env` 並部署:
+
+```
+NOTIFY_FROM=alerts@example.com
+NOTIFY_TO=you@example.com
+```
+
+```bash
+make deploy
+make notify-test SECRET=<某把金鑰的 secret> INSTANCE=<那把金鑰列出的名稱>
+```
+
+`make deploy` 第一次會建立這套部署的 queue,叫 `httpdog-house-notify`(其他套部署的後面會加上它的名字);`make setup` 也會建。`make notify-test` 會送一則簽過章的告警到接收端,接收端會像其他告警一樣儲存,幾秒內你應該會收到信。沒收到的話,`make tail-ui` 會顯示 Email Service 給的原因,例如 `E_SENDER_NOT_VERIFIED`(網域還沒 onboard)或 `E_RECIPIENT_NOT_ALLOWED`。沒寄出去的信,一分鐘後會連同這段時間新進來的告警再寄一次。
+
+要關掉時,把兩個值清空,再跑 `make deploy`。queue 會留在帳號裡,放著不花錢;`bunx wrangler queues delete httpdog-house-notify` 可以刪掉它。
+
+在付費方案上,除了你原本就付的費用之外,實際上不會多花錢。寄給已驗證地址的信免費,也不算在額度內。接收端每個執行中的副本最多每 5 秒送一則 queue 訊息,每則 3 次操作,每月內含 100 萬次操作。每分鐘一次的排程一個月大約 43,000 次,每次都很短,每月內含 1,000 萬次請求。
+
 ## 一步一步來
 
 `make setup` 會替你執行這些指令;它們也可以單獨使用。`make` 會列出所有指令。
@@ -144,10 +188,12 @@ make deploy-ingest
 | `make login`、`make whoami` | 登入 Cloudflare;顯示目前登入的是哪個帳號 |
 | `make db-create` | 建立資料庫;印出的 id 要由你填進 `deploy.local.env` |
 | `make db-migrate` | 建立或更新資料表 |
+| `make notify-queue` | Email 通知打開時,帳號裡沒有它的 queue 就建立一個 |
 | `make secrets` | 給兩個 Worker 同一把新的 `SECRETS_KEY`。已經設定過就會拒絕,因為換新的金鑰會讓已儲存的簽章 secret 無法解密 |
 | `make admin NAME=you` | 建立管理員,或替帳號設定新密碼 |
 | `make dry-run` | 打包兩個 Worker 並檢查兩份設定,但不上傳 |
 | `make tail-ingest`、`make tail-ui` | 即時看某個 Worker 的 log |
+| `make notify-test SECRET=... INSTANCE=...` | 送一則簽過章的測試告警到已部署的接收端,一路走到寄出信件 |
 
 ## 值得知道的 Cloudflare 限制
 
@@ -156,4 +202,5 @@ make deploy-ingest
 - **寫入列數。** 依 D1 的算法,一則告警大約是 7 列(本身、索引,以及兩張彙總表),之後刪除它又是差不多的量。所以免費方案每天的寫入額度,會是告警量大時最先碰到的限制。
 - **讀取列數。** 列表與計數都是一次讀一頁。例外是搜尋,它有上限:一次請求最多檢查 50,000 則告警。
 - **CPU 時間。** 驗證密碼是刻意做得慢的。在付費方案上登入正常。免費方案每個請求只有 10 ms 的 CPU 時間,登入需要的比這個多;Cloudflare 在免費方案上會不會放行還沒測過。如果登入失敗並出現錯誤 1102,原因就是這個,解法是付費方案。
+- **Email Service** 負責寄通知,它的寄信功能目前是 beta。Cloudflare 沒有公開每日上限;新帳號會從較低的上限開始,之後逐步提高。最多一分鐘一封,最壞的情況一套部署一天寄 1,440 封。
 - 兩個 Worker 共用一個資料庫,所以也共用它的額度。

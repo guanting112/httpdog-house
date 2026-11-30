@@ -41,6 +41,11 @@
 
   // SECRETS_KEY is a secret, not a var: set it with `make secrets`.
 
+  // No queue here either. With email notifications on (NOTIFY_FROM and NOTIFY_TO in
+  // ../deploy.local.env), the generated config gets the deployment's queue as the binding NOTIFY:
+  //
+  // "queues": { "producers": [{ "binding": "NOTIFY", "queue": "httpdog-house-notify" }] }
+
   // No address here: a deployment is served from the hostname in INGEST_DOMAIN of
   // ../deploy.local.env, and from nowhere else. The generated config always gets:
   //

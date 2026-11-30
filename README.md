@@ -26,7 +26,7 @@ httpdog (db-01)  ──┘   signed            verify, store            pages an
 
 - **Nothing to look after.** Two Cloudflare Workers and one D1 database. No server to rent, patch or back up.
 - **One command to deploy.** `make setup` logs you in, creates the database, uploads both Workers and makes your account.
-- **Yours.** All of it is in your Cloudflare account. The alerts are lines from your access logs, and they go nowhere else.
+- **Yours.** All of it is in your Cloudflare account. The alerts are lines from your access logs, and they stay there: the optional email notifications say only how many arrived, and from where.
 - **Every alert is checked.** Each one carries an HMAC signature, and what fails the check is refused. The **rejected** page says why, so a wrong secret or a clock that is off shows up in the UI.
 - **Hard to lose an alert.** The receiver is a small Worker of its own, apart from the UI. A UI update that goes wrong cannot stop alerts from arriving.
 - **Nothing to find.** To a browser that has not been to the one address `make setup` gives you, the hostname answers "not found" everywhere: no sign-in page, no title, no file. The receiver takes alerts at one address that nobody would guess, and answers "not found" at every other.
@@ -112,13 +112,14 @@ If httpdog logs `webhook attempt N failed` with a 401, open **rejected**: it lis
 - **Locked out.** `make admin NAME=you` gives an account a new password.
 - **How long alerts are kept.** 365 days. To change it, set `RETENTION_DAYS` in `deploy.local.env` and run `make deploy-ingest`; `0` keeps them forever.
 - **Logs.** `make tail-ingest` and `make tail-ui` follow the two Workers live.
+- **Email.** Off until you turn it on: an email within seconds of an alert, then at most one a minute, with counts and links only. Setting it up: [email notifications](docs/deploying.md#email-notifications).
 
 ## More
 
 | Document | What is in it |
 |---|---|
-| [docs/deploying.md](docs/deploying.md) | What `make setup` does, your own hostnames, several deployments, settings, Cloudflare's limits |
-| [docs/how-it-works.md](docs/how-it-works.md) | Why two Workers, signing keys in detail, what the receiver answers, what is stored, security |
+| [docs/deploying.md](docs/deploying.md) | What `make setup` does, your own hostnames, several deployments, settings, email notifications, Cloudflare's limits |
+| [docs/how-it-works.md](docs/how-it-works.md) | Why two Workers, signing keys in detail, what the receiver answers, what is stored, how notifications are sent, security |
 | [docs/development.md](docs/development.md) | Running it on your machine, where things are, what has been checked |
 
 ## Security and license

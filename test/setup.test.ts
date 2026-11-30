@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { INGEST_DEPLOY, LOCAL, LOCAL_EXAMPLE, parseEnv, UI_DEPLOY } from '../scripts/deploy-config'
 import { isEntryPath } from '../shared/door'
-import { namedAfter, PATHS_NOTE, readCount, readDatabases, setEnvValue, setup, SetupError, type Shell } from '../scripts/setup'
+import { namedAfter, notifyQueue, PATHS_NOTE, readCount, readDatabases, setEnvValue, setup, SetupError, type Shell } from '../scripts/setup'
 
 const ID = '0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0'
 const CREATED = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d'
@@ -34,6 +34,10 @@ function account(start: {
   confirm?: string
   /** What is typed, in turn, when asked for the admin's name */
   names?: string[]
+  /** The queues the account has */
+  queues?: string[]
+  /** Looking up a queue fails for another reason than its not being there */
+  queueLookupFails?: boolean
 }) {
   const file = start.file === undefined ? READY : start.file
   const state = {
@@ -42,6 +46,7 @@ function account(start: {
     databases: [...(start.databases ?? [])],
     keyOn: start.keyOn ?? [],
     admins: start.admins ?? 0,
+    queues: [...(start.queues ?? [])],
     ran: [] as string[],
     /** Commands run without being shown: the looking, as against the doing */
     looked: [] as string[],
@@ -62,6 +67,7 @@ function account(start: {
       if (line.startsWith('bunx wrangler d1 create ')) state.databases.push({ name: command[4]!, uuid: state.databases.some(({ uuid }) => uuid === ID) ? CREATED : ID })
       if (line.startsWith('make --no-print-directory secrets')) state.keyOn = [INGEST_DEPLOY, UI_DEPLOY]
       if (line.startsWith('bun scripts/create-admin.ts ')) state.admins++
+      if (line.startsWith('bunx wrangler queues create ')) state.queues.push(command[4]!)
       return { code: 0 }
     },
     async capture(command) {
@@ -73,6 +79,13 @@ function account(start: {
       if (line.startsWith('bunx wrangler secret list -c ')) return ok(state.keyOn.includes(command[5]!) ? '[{"name":"SECRETS_KEY","type":"secret_text"}]' : '[]')
       if (line.includes('FROM signing_keys')) return ok(JSON.stringify([{ results: [{ n: start.signingKeys ?? 0 }], success: true }]))
       if (line.includes('FROM users')) return ok(JSON.stringify([{ results: [{ n: state.admins }], success: true }]))
+      if (line.startsWith('bunx wrangler queues info ') && line.endsWith(` -c ${INGEST_DEPLOY}`)) {
+        const name = command[4]!
+        if (start.queueLookupFails) return { code: 1, stdout: '', stderr: '✘ [ERROR] A request to the Cloudflare API failed.' }
+        // as wrangler 4.163.0 says it
+        if (!state.queues.includes(name)) return { code: 1, stdout: '', stderr: `✘ [ERROR] Queue "${name}" does not exist. To create it, run: wrangler queues create ${name}` }
+        return ok(`Queue Name: ${name}\nQueue ID: ${'c'.repeat(32)}\n`)
+      }
       throw new Error(`a command the test did not expect: ${line}`)
     },
     ask(question) {
@@ -187,7 +200,7 @@ describe('make setup', () => {
     // and a path for the receiver, another one: knowing where to send alerts does not let anyone in
     expect(isEntryPath(file.INGEST_PATH)).toBe(true)
     expect(file.INGEST_PATH).not.toBe(file.ENTRY_PATH)
-    expect(result).toEqual({ ui: `https://alerts.example.com/${file.ENTRY_PATH}`, receiver: `https://hook.example.com/${file.INGEST_PATH}/alerts` })
+    expect(result).toEqual({ ui: `https://alerts.example.com/${file.ENTRY_PATH}`, receiver: `https://hook.example.com/${file.INGEST_PATH}/alerts`, notify: false })
     // a name the UI would refuse is asked for again
     expect(state.asked).toBe(2)
   })
@@ -197,7 +210,7 @@ describe('make setup', () => {
     const { state, shell } = account({ file, databases: [{ name: 'httpdog-house', uuid: ID }], keyOn: [INGEST_DEPLOY, UI_DEPLOY], admins: 1 })
     const result = await setup(shell)
     // the addresses people and hosts already use are kept
-    expect(result).toEqual({ ui: 'https://alerts.example.com/the-one-already-in-use', receiver: 'https://hook.example.com/the-one-hosts-send-to/alerts' })
+    expect(result).toEqual({ ui: 'https://alerts.example.com/the-one-already-in-use', receiver: 'https://hook.example.com/the-one-hosts-send-to/alerts', notify: false })
 
     expect(state.ran).toEqual(['make --no-print-directory db-migrate', 'make --no-print-directory deploy-ingest', 'make --no-print-directory deploy-ui'])
     expect(state.files[LOCAL]).toBe(file)
@@ -386,5 +399,73 @@ describe('make setup for another deployment in the same account', () => {
     const agrees = account({ ...first, name: TEAM, file: setEnvValue(SECOND, 'NAME_SUFFIX', 'team-a') })
     await setup(agrees.shell, TEAM)
     expect(agrees.state.ran).toContain('bunx wrangler d1 create httpdog-house-team-a --update-config=false')
+  })
+})
+
+describe('make setup with email notifications', () => {
+  const ON = setEnvValue(setEnvValue(READY, 'NOTIFY_FROM', 'alerts@example.com'), 'NOTIFY_TO', 'you@example.com')
+  const QUEUE = 'httpdog-house-notify'
+
+  test('off, it says so, and no queue is looked for or made', async () => {
+    const { state, shell } = account({})
+    const result = await setup(shell)
+    expect(result.notify).toBe(false)
+    expect(state.said).toContain('off: NOTIFY_FROM and NOTIFY_TO in deploy.local.env are empty (docs/deploying.md, "Email notifications")')
+    expect([...state.ran, ...state.looked].some((line) => line.includes('queues'))).toBe(false)
+  })
+
+  test('on, the queue is named before the question and made before the receiver, whose config names it', async () => {
+    const { state, shell } = account({ file: ON })
+    const result = await setup(shell)
+    expect(result.notify).toBe(true)
+    const before = state.said.slice(0, state.said.indexOf('noted a new entry path in deploy.local.env: the UI will answer "not found" everywhere but there'))
+    expect(before).toContain(`  ${QUEUE}  the queue of email notifications, made if the account does not have it`)
+    expect(state.ran).toEqual([
+      'bunx wrangler d1 create httpdog-house --update-config=false',
+      'make --no-print-directory db-migrate',
+      `bunx wrangler queues create ${QUEUE} -c ${INGEST_DEPLOY}`,
+      'make --no-print-directory deploy-ingest',
+      'make --no-print-directory deploy-ui',
+      'make --no-print-directory secrets',
+      'bun scripts/create-admin.ts guanting --remote',
+    ])
+  })
+
+  test('a queue the account has already is used as it is', async () => {
+    const { state, shell } = account({ file: ON, queues: [QUEUE] })
+    await setup(shell)
+    expect(state.ran.some((line) => line.includes('queues create'))).toBe(false)
+    expect(state.said).toContain(`the queue ${QUEUE} is there already`)
+  })
+
+  test('a lookup that fails for another reason stops it, without making a queue or uploading the receiver', async () => {
+    const { state, shell } = account({ file: ON, queueLookupFails: true })
+    await expect(setup(shell)).rejects.toThrow(`Could not look up the queue ${QUEUE}`)
+    expect(state.ran.at(-1)).toBe('make --no-print-directory db-migrate')
+  })
+
+  test('one address without the other stops it before Cloudflare is looked at', async () => {
+    const { state, shell } = account({ file: setEnvValue(READY, 'NOTIFY_TO', 'you@example.com') })
+    await expect(setup(shell)).rejects.toThrow('NOTIFY_FROM is empty')
+    expect([state.ran, state.looked, state.confirmations]).toEqual([[], [], []])
+  })
+
+  test('for `make deploy`: the queue is made when notifications are on and it is missing, and nothing is done otherwise', async () => {
+    const off = account({})
+    await notifyQueue(off.shell)
+    expect([off.state.ran, off.state.looked]).toEqual([[], []])
+
+    const missing = account({ file: ON })
+    await notifyQueue(missing.shell)
+    expect(missing.state.ran).toEqual([`bunx wrangler queues create ${QUEUE} -c ${INGEST_DEPLOY}`])
+
+    const there = account({ file: ON, queues: [QUEUE] })
+    await notifyQueue(there.shell)
+    expect(there.state.ran).toEqual([])
+
+    // another deployment's is its own
+    const team = account({ name: 'deploy.team-a.env', file: ON })
+    await notifyQueue(team.shell, 'deploy.team-a.env')
+    expect(team.state.ran).toEqual([`bunx wrangler queues create ${QUEUE}-team-a -c ${INGEST_DEPLOY}`])
   })
 })

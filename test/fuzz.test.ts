@@ -7,8 +7,8 @@
 //   FUZZ_SEED=<seed> bun test test/fuzz.test.ts    replay what a failure printed
 //
 // What is fuzzed is what takes input nobody here wrote: the receiver (anyone can POST to it), the
-// signature and encryption helpers under it, instance patterns, and the text of access logs on its
-// way to a page.
+// signature and encryption helpers under it, instance patterns, the text of access logs on its
+// way to a page, and the names that go into a notification email.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import fc from 'fast-check'
@@ -21,6 +21,7 @@ import { setEnvValue } from '../scripts/setup'
 import { door, doorToken, isEntryPath } from '../shared/door'
 import { fromBase64, fromHex, openSecret, randomBytes, sealSecret, secretFingerprint, signAlert, toBase64, toHex, utf8, verifyAlert } from '../shared/crypto'
 import { isInstanceName, matchesInstance, parsePatterns } from '../shared/instances'
+import { composeDigest, GROUPS_SHOWN, SUBJECT_MAX } from '../server/notify/message'
 import { createTestDb } from './d1'
 
 const seed = Number(process.env.FUZZ_SEED)
@@ -489,6 +490,30 @@ describe('fuzz: deploy.local.env', () => {
         const fromTwo = sharedWith('deploy.two.env', two, [{ file: 'deploy.one.env', env: one }])
         expect(fromOne === null).toBe(fromTwo === null)
         if (one.DATABASE_ID && one.DATABASE_ID !== PLACEHOLDER && one.DATABASE_ID === two.DATABASE_ID) expect(fromOne).not.toBeNull()
+      }),
+    )
+  })
+})
+
+// ---------------------------------------------------------------- notification emails
+
+describe('fuzz: the text of a notification email', () => {
+  // Instance and rule names reach an email from a signed body: a host's own rule file, but read
+  // leniently, and httpdog's limits are its own
+  const group = fc.record({ instance: messy, rule: messy, count: fc.integer({ min: 1, max: 1_000_000 }) })
+  const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/
+
+  test('whatever the names, the subject is one line of at most SUBJECT_MAX characters, and the text has nothing invisible but its line breaks', () => {
+    fc.assert(
+      fc.property(fc.array(group, { maxLength: GROUPS_SHOWN + 10 }), fc.integer({ min: 0, max: 4_000_000_000 }), (groups, from) => {
+        const { subject, text } = composeDigest({ groups, from, to: from + 60, latestId: 1 }, 'https://alerts.example.com')
+        expect(INVISIBLE.test(subject)).toBe(false)
+        expect(LONE_SURROGATE.test(subject)).toBe(false)
+        expect([...subject].length).toBeLessThanOrEqual(SUBJECT_MAX)
+        expect(INVISIBLE.test(text.replaceAll('\n', ''))).toBe(false)
+        expect(LONE_SURROGATE.test(text)).toBe(false)
+        // however many instances and rules: the list stops, and says how many more there were
+        expect(text.split('\n').length).toBeLessThanOrEqual(GROUPS_SHOWN + 10)
       }),
     )
   })

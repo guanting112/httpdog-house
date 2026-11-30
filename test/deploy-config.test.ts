@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { applyValues, behindTheDoor, deploymentNames, entryUrl, ingestUrl, leak, limiterNamespace, otherDeployments, parseEnv, PLACEHOLDER, readDomains, readSuffix, readValues, sharedWith, suffixOf, type WranglerConfig } from '../scripts/deploy-config'
+import { applyValues, behindTheDoor, deploymentNames, entryUrl, ingestUrl, leak, limiterNamespace, otherDeployments, parseEnv, PLACEHOLDER, readDomains, readNotify, readSuffix, readValues, sharedWith, suffixOf, type WranglerConfig } from '../scripts/deploy-config'
 
 const ID = '0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0'
 /** What every deployment has to have: its two hostnames */
@@ -14,6 +14,10 @@ const ADDRESS = `https://hook.example.com/${INGEST}/alerts`
 const FILE = { ...HOSTS, DATABASE_ID: ID, ENTRY_PATH: ENTRY, INGEST_PATH: INGEST }
 const VALUES = { databaseId: ID, uiDomain: 'alerts.example.com', ingestDomain: 'hook.example.com', entryPath: ENTRY, ingestPath: INGEST }
 const template = (path: string) => Bun.JSONC.parse(readFileSync(resolve(import.meta.dir, '..', path), 'utf8')) as WranglerConfig
+/** Email notifications, on */
+const NOTIFY = { from: 'alerts@example.com', to: 'you@example.com' }
+/** The queue the receiver's generated config sends to */
+const queueOf = (ingest: WranglerConfig) => (ingest.queues as { producers: { queue: string }[] }).producers[0]!.queue
 
 describe('deploy.local.env', () => {
   test('reads KEY=value lines, skipping comments and blanks and dropping quotes', () => {
@@ -144,12 +148,12 @@ describe('a second deployment in one account', () => {
 
   test("the names said before a deployment is set up are the ones its configs get", () => {
     for (const suffix of [undefined, 'team-a']) {
-      const values = { ...VALUES, suffix }
+      const values = { ...VALUES, suffix, notify: NOTIFY }
       const ui = applyValues(template('wrangler.jsonc'), values, 'ui')
       const ingest = applyValues(template('ingest/wrangler.jsonc'), values, 'ingest')
-      expect(deploymentNames(suffix)).toEqual({ ui: ui.name!, ingest: ingest.name!, database: ingest.d1_databases![0]!.database_name! })
+      expect(deploymentNames(suffix)).toEqual({ ui: ui.name!, ingest: ingest.name!, database: ingest.d1_databases![0]!.database_name!, queue: queueOf(ingest) })
     }
-    expect(deploymentNames('team-a')).toEqual({ ui: 'httpdog-house-ui-team-a', ingest: 'httpdog-house-ingest-team-a', database: 'httpdog-house-team-a' })
+    expect(deploymentNames('team-a')).toEqual({ ui: 'httpdog-house-ui-team-a', ingest: 'httpdog-house-ingest-team-a', database: 'httpdog-house-team-a', queue: 'httpdog-house-notify-team-a' })
   })
 
   test('the suffix names both Workers, the database and the rate limiter apart', () => {
@@ -174,6 +178,74 @@ describe('a second deployment in one account', () => {
     expect(ui.name).toBe('httpdog-house-ui')
     expect(ui.d1_databases![0]!.database_name).toBe('httpdog-house')
     expect(ui.ratelimits).toEqual(template('wrangler.jsonc').ratelimits)
+  })
+})
+
+describe('email notifications', () => {
+  const ON = { ...FILE, NOTIFY_FROM: 'alerts@example.com', NOTIFY_TO: 'you@example.com' }
+
+  test('are on with both addresses and off with neither', () => {
+    expect(readValues(ON).notify).toEqual(NOTIFY)
+    expect(readValues(FILE).notify).toBeUndefined()
+    expect(readValues({ ...FILE, NOTIFY_FROM: '', NOTIFY_TO: '' }).notify).toBeUndefined()
+    expect(readNotify({ NOTIFY_FROM: 'alerts@example.com', NOTIFY_TO: 'you@example.com' })).toEqual(NOTIFY)
+  })
+
+  test('one address without the other stops the deploy, and says which is missing', () => {
+    expect(() => readValues({ ...FILE, NOTIFY_FROM: 'alerts@example.com' })).toThrow('NOTIFY_TO is empty')
+    expect(() => readValues({ ...FILE, NOTIFY_TO: 'you@example.com' })).toThrow('NOTIFY_FROM is empty')
+  })
+
+  test('each is one address alone: no name, no list, no hostname without a dot', () => {
+    for (const bad of ['you', 'you@', '@example.com', 'You <you@example.com>', 'a@example.com, b@example.com', 'a@example.com;b@example.com', 'you@localhost', 'you @example.com']) {
+      expect(() => readValues({ ...ON, NOTIFY_TO: bad })).toThrow('NOTIFY_TO in deploy.local.env must be one email address alone')
+      expect(() => readValues({ ...ON, NOTIFY_FROM: bad })).toThrow('NOTIFY_FROM')
+    }
+    expect(readValues({ ...ON, NOTIFY_TO: 'first.last+alerts@mail.example.co.uk' }).notify?.to).toBe('first.last+alerts@mail.example.co.uk')
+  })
+
+  test('off, the generated configs are what they were before notifications existed', () => {
+    const ui = applyValues(template('wrangler.jsonc'), VALUES, 'ui')
+    const ingest = applyValues(template('ingest/wrangler.jsonc'), VALUES, 'ingest')
+    for (const config of [ui, ingest]) {
+      expect([config.send_email, config.queues]).toEqual([undefined, undefined])
+    }
+    expect(ui.triggers).toBeUndefined()
+    expect(ui.vars).toEqual({ INGEST_URL: ADDRESS, ENTRY_PATH: ENTRY })
+  })
+
+  test('on, the receiver rings on the queue and the UI sends, from the one address to the other and nobody else', () => {
+    const values = { ...VALUES, notify: NOTIFY }
+    const ingest = applyValues(template('ingest/wrangler.jsonc'), values, 'ingest')
+    expect(ingest.queues).toEqual({ producers: [{ binding: 'NOTIFY', queue: 'httpdog-house-notify' }] })
+    // the receiver's own timer, the daily clean-up, is left as it is
+    expect(ingest.triggers).toEqual(template('ingest/wrangler.jsonc').triggers)
+    expect(ingest.vars).toEqual({ MAX_SKEW_SECS: '300', RETENTION_DAYS: '365', INGEST_PATH: INGEST })
+
+    const ui = applyValues(template('wrangler.jsonc'), values, 'ui')
+    expect(ui.send_email).toEqual([{ name: 'EMAIL', allowed_sender_addresses: ['alerts@example.com'], allowed_destination_addresses: ['you@example.com'] }])
+    expect(ui.queues).toEqual({ consumers: [{ queue: 'httpdog-house-notify', max_batch_size: 100, max_batch_timeout: 1 }] })
+    expect(ui.triggers).toEqual({ crons: ['* * * * *'] })
+    expect(ui.vars).toEqual({ INGEST_URL: ADDRESS, ENTRY_PATH: ENTRY, NOTIFY_FROM: 'alerts@example.com', NOTIFY_TO: 'you@example.com', UI_ORIGIN: 'https://alerts.example.com' })
+  })
+
+  test("another deployment has a queue of its own, so one deployment's doorbell never wakes another", () => {
+    const values = { ...VALUES, suffix: 'team-a', notify: NOTIFY }
+    const ingest = applyValues(template('ingest/wrangler.jsonc'), values, 'ingest')
+    const ui = applyValues(template('wrangler.jsonc'), values, 'ui')
+    expect(queueOf(ingest)).toBe('httpdog-house-notify-team-a')
+    expect((ui.queues as { consumers: { queue: string }[] }).consumers[0]!.queue).toBe('httpdog-house-notify-team-a')
+    // within what a queue's name may be with the longest suffix
+    expect('httpdog-house-notify-'.length + 32).toBeLessThanOrEqual(63)
+  })
+
+  test('a committed config with any of it is caught: the addresses, or a queue a clone does not have', () => {
+    const ui = template('wrangler.jsonc')
+    const ingest = template('ingest/wrangler.jsonc')
+    expect(leak({ ...ui, send_email: [{ name: 'EMAIL' }] })).toBe('email notifications')
+    expect(leak({ ...ingest, queues: { producers: [{ binding: 'NOTIFY', queue: 'httpdog-house-notify' }] } })).toBe('email notifications')
+    for (const name of ['NOTIFY_FROM', 'NOTIFY_TO', 'UI_ORIGIN']) expect(leak({ ...ui, vars: { ...ui.vars, [name]: 'x' } })).toBe('email notifications')
+    expect(leak(applyValues(ingest, { ...VALUES, notify: NOTIFY }, 'ingest'))).not.toBeNull()
   })
 })
 
