@@ -86,8 +86,8 @@ HTTPDOG_WEBHOOK_URL=http://127.0.0.1:8788/alerts HTTPDOG_WEBHOOK_SECRET=<那組 
 
 **測試**
 
-- **`make check`**:型別檢查,以及 166 個測試。單元測試涵蓋簽章(httpdog 自己的測試向量)、加密、密碼、樣式比對、門、用真的資料表結構測接收端與 Email 通知、產生出來的設定檔,以及 `make setup` 的每一步(對象是只存在於測試裡的帳號)。
-- **Fuzzing**:`test/fuzz.test.ts` 有 23 個性質,在 `make check` 中每個用 200 組輸入去試,在 `make fuzz` 中是 20,000 組。範圍包括接收端(沒有簽章的請求不會被存下來、不會得到錯誤回應)、簽章、加密、instance 樣式、頁面與信件上的文字,以及部署的檔案。最初幾次執行找到三個問題,都已修正。
+- **`make check`**:型別檢查與測試。單元測試涵蓋簽章(httpdog 自己的測試向量)、加密、密碼、樣式比對、門、用真的資料表結構測接收端與 Email 通知、產生出來的設定檔,以及 `make setup` 的每一步(對象是只存在於測試裡的帳號)。
+- **Fuzzing**:`test/fuzz.test.ts` 裡的性質,在 `make check` 中每個用 200 組輸入去試,在 `make fuzz` 中是 20,000 組。範圍包括接收端(沒有簽章的請求不會被存下來、不會得到錯誤回應)、簽章、加密、instance 樣式、頁面與信件上的文字,以及部署的檔案。最初幾次執行找到三個問題,都已修正。
 - **在 GitHub 上**,每次 push 都執行:`check.yml`、`fuzz.yml`(每個性質 5,000 組輸入)、`codeql.yml`(沒有回報過任何問題)與 `scorecard.yml`。
 
 **在一台機器上**(macOS、wrangler 4.163.0,兩個 Worker 都跑在 wrangler 的本機執行環境裡)
