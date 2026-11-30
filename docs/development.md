@@ -86,8 +86,8 @@ The alerts page shows them within a few seconds, without a reload. Send one with
 
 **By the tests**
 
-- **`make check`**: the type checks and 166 tests. The unit tests cover the signature (httpdog's own test vector), encryption, passwords, patterns, the door, the receiver and email notifications against the real schema, the generated configs, and the steps of `make setup` against an account that exists only in the test.
-- **Fuzzing**: 23 properties in `test/fuzz.test.ts`, each tried with 200 inputs in `make check` and 20,000 in `make fuzz`. They cover the receiver (nothing unsigned is stored, nothing is answered with an error), signatures, encryption, instance patterns, the text of a page and of an email, and a deployment's file. The first runs found three bugs, since fixed.
+- **`make check`**: the type checks and the tests. The unit tests cover the signature (httpdog's own test vector), encryption, passwords, patterns, the door, the receiver and email notifications against the real schema, the generated configs, and the steps of `make setup` against an account that exists only in the test.
+- **Fuzzing**: the properties in `test/fuzz.test.ts`, each tried with 200 inputs in `make check` and 20,000 in `make fuzz`. They cover the receiver (nothing unsigned is stored, nothing is answered with an error), signatures, encryption, instance patterns, the text of a page and of an email, and a deployment's file. The first runs found three bugs, since fixed.
 - **On GitHub**, on every push: `check.yml`, `fuzz.yml` (5,000 inputs per property), `codeql.yml`, which has reported no alert, and `scorecard.yml`.
 
 **On one machine** (macOS, wrangler 4.163.0, both Workers in wrangler's local runtime)
