@@ -2,7 +2,7 @@
 // Requests are signed the way httpdog signs them.
 
 import { beforeEach, describe, expect, test } from 'bun:test'
-import { BUCKET_SIZE, bucket, type Env, handleRequest, prune } from '../ingest/src/receiver'
+import { BUCKET_SIZE, bucket, DOORBELL_SECS, doorbell, type Env, handleRequest, prune } from '../ingest/src/receiver'
 import { randomBytes, sealSecret, secretFingerprint, signAlert, toBase64, utf8 } from '../shared/crypto'
 import { createTestDb, type TestDb } from './d1'
 
@@ -90,6 +90,8 @@ beforeEach(async () => {
   // each test starts with a full allowance of recorded refusals
   bucket.tokens = BUCKET_SIZE
   bucket.at = 0
+  // and has not rung the doorbell yet
+  doorbell.at = 0
   await addKey('prod', SECRET, ['web-01', 'db-*'])
 })
 
@@ -375,5 +377,55 @@ describe('the daily clean-up', () => {
     db.sqlite.run('UPDATE alerts SET received_at = 1')
     await prune(env, now())
     expect(count('alerts')).toBe(1)
+  })
+})
+
+describe('the doorbell, with email notifications on', () => {
+  let rung: unknown[]
+  let failing: boolean
+  beforeEach(() => {
+    rung = []
+    failing = false
+    env.NOTIFY = {
+      async send(body: unknown) {
+        if (failing) throw new Error('Queue send failed: internal error')
+        rung.push(body)
+      },
+    } as unknown as Queue
+  })
+
+  test('rings once a stored alert is in the database, with nothing of the alert in the message', async () => {
+    expect((await send(alertBody())).status).toBe(204)
+    expect(rung).toEqual([{}])
+    expect(count('alerts')).toBe(1)
+  })
+
+  test('rings at most once per DOORBELL_SECS from one copy, however many alerts arrive', async () => {
+    for (let i = 0; i < 5; i++) expect((await send(alertBody({ message: `burst ${i}` }))).status).toBe(204)
+    expect(rung).toHaveLength(1)
+    expect(count('alerts')).toBe(5)
+    // once the time has passed, the next alert rings again
+    doorbell.at -= DOORBELL_SECS
+    await send(alertBody({ message: 'later' }))
+    expect(rung).toHaveLength(2)
+  })
+
+  test('a refused request does not ring', async () => {
+    expect((await send(alertBody(), { secret: 'not-the-secret-of-any-key-0123456789' })).status).toBe(401)
+    expect((await send('not json')).status).toBe(400)
+    expect(rung).toEqual([])
+  })
+
+  test('a doorbell that cannot ring changes nothing for httpdog: the alert is stored and answered', async () => {
+    failing = true
+    expect((await send(alertBody())).status).toBe(204)
+    expect(count('alerts')).toBe(1)
+  })
+
+  test('without the binding, notifications are off and nothing rings', async () => {
+    delete env.NOTIFY
+    expect((await send(alertBody())).status).toBe(204)
+    expect(rung).toEqual([])
+    expect(doorbell.at).toBe(0)
   })
 })

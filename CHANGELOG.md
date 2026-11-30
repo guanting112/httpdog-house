@@ -4,6 +4,26 @@ Notable changes in each version. A version is a tag on `main`, such as `v0.1.0`,
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-01
+
+Email notifications, and a deployment is named on every command, hence 0.3.0: `make deploy DEPLOY=first` where `make deploy` was, and `deploy.local.env` becomes `deploy.first.env`. To update: `git pull`, `mv deploy.local.env deploy.first.env`, `make deploy DEPLOY=first`. The deployed Workers behave as in 0.2.0 until notifications are turned on.
+
+### Added
+
+- Email notifications, off until a deployment turns them on with `NOTIFY_FROM` and `NOTIFY_TO` in its file. An email goes out within seconds of an alert, and after that at most one a minute, with the number of alerts from each instance and rule and links to them, never what the requests held. Cloudflare's Email Service sends them to an address verified in the account. The receiver rings a doorbell on a queue after it stores an alert, the UI Worker sends the email, and a timer every minute catches what a doorbell missed. See [docs/deploying.md](docs/deploying.md#email-notifications).
+- `make notify-test DEPLOY=... SECRET=... INSTANCE=...` sends one signed alert to the deployed receiver, to see it through to the email.
+- A new table, `notify_state`, which `make deploy` creates. It stays empty while notifications are off.
+
+### Changed
+
+- **Every command that reaches a deployment names it: `make deploy DEPLOY=first`.** A deployment has a name, and its file is `deploy.<name>.env`. Without `DEPLOY` a command no longer falls back to a file; it stops before anything and lists the deployments in the checkout. Local development, the checks and `make dry-run` need none. `DEPLOY_ENV=<file>` is no longer read, and is answered with the line to type instead.
+- **The first deployment is called `first`, and its file `deploy.first.env`, not `deploy.local.env`.** To move an existing one: `mv deploy.local.env deploy.first.env`. Nothing changes in Cloudflare: its Workers and database keep their plain names. Until the file is renamed every command stops and says so. `local` can no longer be the name of a deployment.
+- The example file is `deploy.env.example`, not `deploy.local.env.example`. It and what `make setup` prints are shorter.
+- `make deploy` reads the deployment's file before it runs the checks, so a missing or wrong `DEPLOY` stops it at once.
+- `make` lists the targets you use on a deployment first, then local development, the checks and the single steps.
+- The README and docs/deploying.md say at the start to use the Workers Paid plan and to avoid the free one.
+- `make deploy` and `make setup` make the queue of email notifications when they are on and the account does not have it, before the receiver is uploaded. With notifications off, nothing about a deployment changes.
+
 ## [0.2.0] - 2026-11-19
 
 The deployed Workers behave the same as in 0.1.2. Another deployment in the same account is now named by its file instead of by `NAME_SUFFIX`, hence 0.2.0: a file whose `NAME_SUFFIX` is not its name stops until it is renamed. A single deployment in `deploy.local.env` goes on as before.
@@ -59,7 +79,8 @@ The first numbered release.
 - **More than one deployment in an account**, each from an env file of its own.
 - **Retention.** Alerts are kept 365 days by default; `RETENTION_DAYS` changes it.
 
-[Unreleased]: https://github.com/guanting112/httpdog-house/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/guanting112/httpdog-house/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/guanting112/httpdog-house/releases/tag/v0.3.0
 [0.2.0]: https://github.com/guanting112/httpdog-house/releases/tag/v0.2.0
 [0.1.2]: https://github.com/guanting112/httpdog-house/releases/tag/v0.1.2
 [0.1.1]: https://github.com/guanting112/httpdog-house/releases/tag/v0.1.1

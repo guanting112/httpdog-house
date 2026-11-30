@@ -74,6 +74,18 @@ Tables are in `migrations/0001_init.sql`.
 - **Rejected requests** keep the reason, the claimed instance and the address, never the body. Only the newest 500 are kept, and they are recorded at a limited rate (a burst of 12, then one every 10 seconds per running copy of the Worker), so a stranger hammering the receiver cannot fill the database.
 - **Clean-up.** Once a day the receiver deletes alerts older than `RETENTION_DAYS`, expired sessions and rejections older than 30 days.
 - **Search** looks for text anywhere in the body, ignoring case. One request looks through at most 50,000 alerts, says how far back it got, and "search older" continues from there.
+- **Email notifications**, when they are on, keep one row in `notify_state`: the newest alert an email has told about, and when the last email went out.
+
+## Email notifications
+
+Off unless a deployment turns them on ([deploying.md](deploying.md#email-notifications)). With them on:
+
+- **The receiver only rings a doorbell.** After it stores an alert, it puts an empty message on the deployment's queue, at most one every 5 seconds from each running copy. That is all it does for notifications: it waits for nothing, and its answer to httpdog is the same. The emails are the UI Worker's work, so the receiver stays small.
+- **The UI Worker sends one email for everything new.** On a message, and on a timer once a minute, it looks for alerts newer than the last one an email told about, and sends one email about all of them, grouped by instance and rule (`server/notify/`).
+- **At most one a minute.** After a quiet spell, the first alert is emailed within seconds. While alerts keep coming, the next email waits until a minute has passed and then tells about all of them. A scan that makes thousands of alerts makes one email a minute.
+- **Nothing is missed.** A run takes its turn by changing the row in `notify_state`, so the timer and a message at the same moment send one email between them. An email that is not sent leaves the row as it was, and the next run, a minute later, tries again with the alerts that came since. A message that never arrives costs a minute at most, because of the timer. The first run starts a minute back: alerts from before notifications were turned on are not emailed, and one sent to try them right after is.
+- **What an email says.** Counts, instance and rule names, times and two links, in plain text. The instance and rule names come from your own rule files. The message, the group and the log line are left out: a stranger's request chose them, and an email from your own domain is believed. A control character or a mark that reverses text in a name is written as an escape, as on the pages. The links are to the UI's hostname, without the entry path.
+- **Who it goes to.** The UI Worker's email binding can send from `NOTIFY_FROM` to `NOTIFY_TO` and to no one else, whatever the code asks of it.
 
 ## Security notes
 
@@ -85,4 +97,5 @@ Tables are in `migrations/0001_init.sql`.
 - **A stranger cannot send anything.** The receiver answers `not found` everywhere but at its own address, without reading the request, so what is on the **rejected** page can only come from someone who has the address. More in [deploying.md](deploying.md#the-receivers-address).
 - **The API checks every request itself** (`server/middleware/guard.ts`): a session for everything, an admin for `/api/admin`, and for anything that changes data, that the request came from this site's own pages.
 - **Text from access logs is shown as text.** No markup is ever built from it, control characters and direction-reversing marks are shown as escapes, and the pages carry a Content-Security-Policy that allows only this site's own scripts.
+- **An email says how many, not what.** Notifications carry counts and names and never a request's content; see [email notifications](#email-notifications).
 - **Worth adding in the Cloudflare dashboard**: Cloudflare Access in front of the UI's hostname, and a rate limiting rule on the receiver's hostname.

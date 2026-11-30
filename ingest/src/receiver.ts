@@ -1,5 +1,6 @@
 // Everything the receiving Worker does: check that a request really came from an httpdog it
-// knows, then store the alert in D1. index.ts only hands requests and the daily timer to this file.
+// knows, then store the alert in D1 (and, with email notifications on, ring the doorbell: see
+// below). index.ts only hands requests and the daily timer to this file.
 //
 // Where: at <INGEST_PATH>/alerts and nowhere else. The hostname is public, so anything a stranger
 // can reach is something a stranger can send to: every other address answers "not found", the
@@ -31,6 +32,11 @@ export interface Env {
    * /<INGEST_PATH>/alerts. Set in every deployment. Absent on a machine, where the address is /alerts
    */
   INGEST_PATH?: string
+  /**
+   * The deployment's queue for email notifications: present only when they are on (NOTIFY_FROM and
+   * NOTIFY_TO in its file). See the doorbell below
+   */
+  NOTIFY?: Queue
 }
 
 const ALERTS_PATH = '/alerts'
@@ -143,6 +149,7 @@ async function receive(request: Request, env: Env, ctx: ExecutionContext): Promi
   }
 
   await store(env, parsed, verified.id, now, Number(timestamp), await sha256Hex(body))
+  ringDoorbell(env, ctx, now)
   return reply(204)
 }
 
@@ -289,6 +296,24 @@ async function store(env: Env, parsed: Parsed, keyId: number, now: number, sentA
       )
       .bind(Math.floor(now / 3600), instance, rule, bodyHash),
   ])
+}
+
+// ---------------------------------------------------------------- the doorbell (email notifications)
+
+// With email notifications on, the UI Worker sends the emails (server/notify/). All this Worker
+// does is tell it that something arrived: an empty message on the deployment's queue, at most one
+// per DOORBELL_SECS from each running copy, however many alerts come in. The UI Worker reads what
+// is new from the database itself, and looks once a minute as well, so a message that is not sent
+// delays an email by a minute at most. The answer to httpdog never waits for it.
+export const DOORBELL_SECS = 5
+
+/** When this copy last rang. Exported so a test can reset it */
+export const doorbell = { at: 0 }
+
+function ringDoorbell(env: Env, ctx: ExecutionContext, now: number): void {
+  if (!env.NOTIFY || now - doorbell.at < DOORBELL_SECS) return
+  doorbell.at = now
+  ctx.waitUntil(env.NOTIFY.send({}).catch((error: unknown) => console.error('cannot ring the doorbell:', error instanceof Error ? error.message : String(error))))
 }
 
 // ---------------------------------------------------------------- refusals

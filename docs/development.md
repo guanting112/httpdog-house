@@ -32,11 +32,12 @@ The alerts page shows them within a few seconds, without a reload. Send one with
 
 | Path | What is in it |
 |---|---|
-| `ingest/src/receiver.ts` | The whole receiver: verify, store, record refusals, daily clean-up |
+| `ingest/src/receiver.ts` | The whole receiver: verify, store, record refusals, ring the doorbell of email notifications, daily clean-up |
 | `ingest/wrangler.jsonc` | The receiver's Worker: database, settings, the daily timer |
 | `server/api/` | The UI's API. `auth/` is sign-in, `admin/` needs an admin |
 | `server/middleware/` | `01.door.ts`: nothing is answered to a browser that has not been to the sign-in address. `guard.ts`: who may call what |
 | `server/plugins/page-headers.ts` | The Content-Security-Policy of the pages |
+| `server/notify/`, `server/plugins/notify.ts` | Email notifications: what is new and whether it is time (`digest.ts`), the text of an email (`message.ts`), and the plugin that runs them on a queue message and once a minute. `server/notify/` uses no automatic imports, so the tests can load it |
 | `server/utils/` | Sessions, passwords, input checks |
 | `shared/` | Code both Workers use: `crypto.ts`, `instances.ts`, and the types in `api.ts`. `door.ts` is the UI's alone, kept here because it needs nothing of Nuxt and the scripts use it too |
 | `app/pages/` | One file per page |
@@ -45,7 +46,7 @@ The alerts page shows them within a few seconds, without a reload. Send one with
 | `app/assets/css/main.css` | Colours for both themes, type and the shared classes. The dark look is httpdog's website |
 | `migrations/` | The database schema |
 | `scripts/` | `setup.ts` (the first deployment), `deploy-config.ts` (writes the configs to deploy from), `create-admin.ts` and `send-test-alert.ts` |
-| `deploy.local.env.example` | What differs from one deployment to the next. Your copy, `deploy.local.env`, is not committed |
+| `deploy.env.example` | What differs from one deployment to the next. Your copy, `deploy.first.env`, is not committed |
 | `docs/` | Deploying, how it works, and this file, each in English and Traditional Chinese; `social-preview.png` is the cover at the top of the README |
 | `.github/workflows/` | `check.yml` (`make check` and `make dry-run` on every push and pull request), `fuzz.yml` (more inputs on a push, far more once a week), `codeql.yml` (static analysis on every push and pull request, and once a week), `scorecard.yml` (publishes the OpenSSF Scorecard result on every push to `main`, and once a week) and `release.yml` (when a release is published, attaches the source of its tag as an archive, with a signed record of where it came from) |
 | `.github/dependabot.yml` | Weekly pull requests for new versions of the packages and of the actions |
@@ -57,12 +58,12 @@ The alerts page shows them within a few seconds, without a reload. Send one with
 Notes for whoever edits it:
 
 - **Keep it true to httpdog.** The body, the headers and the signature are httpdog's public interface (`docs/webhook.md`, `src/notify.rs`). `test/shared.test.ts` checks the signature against the same vector httpdog tests itself with.
-- **Updating wrangler.** Its version is pinned, and Dependabot proposes new ones. `scripts/setup.ts` relies on three things it does, read in the source of 4.163.0 and not covered by the tests, which use a stand-in: `d1 list --json` prints a list with `uuid` and `name`; `d1 create --update-config=false` leaves `wrangler.jsonc` alone; and `whoami --json` prints who is logged in and their accounts, and exits with an error when nobody is. Check them again before taking a new version.
+- **Updating wrangler.** Its version is pinned, and Dependabot proposes new ones. `scripts/setup.ts` relies on three things it does, read in the source of 4.163.0 and not covered by the tests, which use a stand-in: `d1 list --json` prints a list with `uuid` and `name`; `d1 create --update-config=false` leaves `wrangler.jsonc` alone; `whoami --json` prints who is logged in and their accounts, and exits with an error when nobody is; and `queues info <name>` succeeds for a queue the account has and says `Queue "<name>" does not exist` for one it does not (`queues list` has no `--json`). Check them again before taking a new version.
 - **Changes go through pull requests.** CodeQL checks a pull request before it is merged, and that is also what OpenSSF Scorecard counts as static analysis: a commit pushed straight to `main` is analysed afterwards, and not counted. A pull request is merged when `check`, `fuzz` and CodeQL pass.
 - **Workflows.** Actions are pinned to commit SHAs and a workflow asks for no permission it does not use. None of them holds a Cloudflare credential, so none of them deploys. `release.yml` is the only one that writes to the repository: it uploads files to a release, after the release is published, so the repository's immutable releases setting has to stay off.
 - **The files are behind the door too.** That takes two things, and `make deploy-ui` refuses to upload without them. `run_worker_first` in `wrangler.jsonc`, or Cloudflare hands out the files of `public/` on its own. And a binding for those files that is not called `ASSETS`: Nitro's Worker entry gives a file to whoever asks as soon as it finds a binding of that name, before any middleware runs, and Nitro writes that name into the config it generates whatever `wrangler.jsonc` says. So `bun run build` renames it to `FILES` afterwards (`scripts/deploy-config.ts built`), and the door hands the files back itself. After updating Nuxt or Nitro, check with `make preview` that a file is not answered without the cookie.
 - **wrangler and the generated config.** After a build, wrangler run without `-c` uses the config Nitro generated. That is right for deploying the UI and wrong for everything else, so the `Makefile` always passes `-c`.
-- **Nothing real in a committed config.** A database id, an address or a hostname of a real deployment goes in `deploy.local.env`, never in a `wrangler.jsonc`. A new value of that kind gets a line in `deploy.local.env.example` and is put in place by `scripts/deploy-config.ts`.
+- **Nothing real in a committed config.** A database id, an address or a hostname of a real deployment goes in `deploy.first.env`, never in a `wrangler.jsonc`. A new value of that kind gets a line in `deploy.env.example` and is put in place by `scripts/deploy-config.ts`.
 - **The request's own address.** On Workers, h3's `getRequestURL()` says `http://` for an HTTPS request. Code that needs the real origin uses `requestOrigin()` in `server/utils/http.ts`.
 - **Fonts.** Ubuntu Mono, Latin subset, served from this site. Chinese text falls back to the system font.
 - **Dark and light.** Every colour comes from the tokens at the top of `main.css`; `<html data-theme="light">` swaps in the second set. A new colour goes in as a token with a value for each theme, never as a literal in a component. The theme is the one chosen in the browser (header, sign-in page or account page), else the system's; a small inline script in `nuxt.config.ts` sets it before the first paint.
@@ -74,8 +75,8 @@ Notes for whoever edits it:
 
 **By the tests**
 
-- `make check`: the type checks and 110 tests. 89 are unit tests: the signature (httpdog's own test vector), encryption, passwords, patterns, the door, the receiver against the real schema (accepted, repeated, refused for each reason, the daily clean-up), the configs generated from `deploy.local.env`, and the steps of `make setup` against an account that exists only in the test.
-- The other 21 are properties in `test/fuzz.test.ts`, each tried with 200 generated inputs in `make check` and 20,000 in `make fuzz`: the receiver (nothing unsigned is stored, nothing is answered with an error, a signed alert is stored once whatever its fields hold), signatures, the encryption of stored secrets, instance patterns, the text shown on a page, and `deploy.local.env`. The first runs found three things, since fixed: U+061C, a mark that reverses text, was shown as it was; a number such as `1e300` in a signed alert was stored as a time; and a `$` or a `\r` could change a value on its way into `deploy.local.env`.
+- `make check`: the type checks and 166 tests. 142 are unit tests: the signature (httpdog's own test vector), encryption, passwords, patterns, the door, the receiver against the real schema (accepted, repeated, refused for each reason, the doorbell, the daily clean-up), email notifications against the real schema (the first look, one email for what is new, the minute between two, two runs at once, an email that is refused, what an email may say), the configs generated from `deploy.first.env`, the deployment a command is told to use, and the steps of `make setup` against an account that exists only in the test.
+- The other 24 are in `test/fuzz.test.ts`: 23 properties, each tried with 200 generated inputs in `make check` and 20,000 in `make fuzz`, and an input one of them found. They cover the receiver (nothing unsigned is stored, nothing is answered with an error, a signed alert is stored once whatever its fields hold), signatures, the encryption of stored secrets, instance patterns, the text shown on a page, the text of a notification email, and `deploy.first.env`. The first runs found three things, since fixed: U+061C, a mark that reverses text, was shown as it was; a number such as `1e300` in a signed alert was stored as a time; and a `$` or a `\r` could change a value on its way into `deploy.first.env`.
 - On GitHub, on every push: `check.yml`, `fuzz.yml` (5,000 inputs per property), `codeql.yml`, which has reported no alert, and `scorecard.yml`.
 
 **On one machine** (macOS, wrangler 4.163.0, both Workers in wrangler's local runtime)
@@ -92,4 +93,5 @@ Notes for whoever edits it:
 - The door, from outside: without the cookie, `/`, `/login`, an API call, `/favicon.svg` and a wrong entry path all got the same `404 not found`, byte for byte. The entry address answered with a redirect to `/login` and an `HttpOnly`, `Secure` cookie; with it, the pages, the API and the files answered.
 - The receiver, from outside: `/`, `/alerts`, `/health` and a wrong path answered `404 not found`; at its address `/health` answered `200` and a `GET` `405`.
 - The one exception is `/robots.txt`: this zone serves a robots.txt of Cloudflare's own, and a stranger gets that from both hostnames instead of `not found`. See [the sign-in address](deploying.md#the-sign-in-address).
-- **Not checked**: the free plan (the CPU time a sign-in needs), the sign-in rate limiter, the daily clean-up, and a second deployment (`deploy.<name>.env`).
+- Email notifications, turned on in that deployment: a test alert sent to the deployed receiver arrived as an email.
+- **Not checked**: the free plan (the CPU time a sign-in needs), the sign-in rate limiter, the daily clean-up, a second deployment (`deploy.<name>.env`), and an email that Email Service refuses.

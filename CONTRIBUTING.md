@@ -29,7 +29,7 @@ Every change in behaviour comes with tests:
 
 - New or changed logic gets unit tests under `test/`. A bug fix gets a test that fails without the fix.
 - A function that takes input from outside gets a property in `test/fuzz.test.ts`. When fuzzing finds a problem, the fix also gets a regression test with that input in the matching test file.
-- A change to the steps of `make setup` gets a case in `test/setup.test.ts`, and a new value in `deploy.local.env` gets one in `test/deploy-config.test.ts`.
+- A change to the steps of `make setup` gets a case in `test/setup.test.ts`, and a new value in `deploy.first.env` gets one in `test/deploy-config.test.ts`.
 
 ```sh
 make check   # type checks, unit tests, 200 inputs per fuzz property
@@ -40,7 +40,7 @@ make fuzz    # 20,000 inputs per fuzz property
 
 [docs/development.md](docs/development.md) lists them with their reasons. The ones that matter most:
 
-- **Nothing real in a committed file.** A database id, a hostname or an address of a real deployment goes in `deploy.local.env`, which Git ignores. Examples use `example.com`.
+- **Nothing real in a committed file.** A database id, a hostname or an address of a real deployment goes in `deploy.first.env`, which Git ignores. Examples use `example.com`.
 - **Everything the receiver is sent is hostile, and so is the text of an alert.** Nothing unsigned is stored, and what a page shows never runs as script or markup.
 - **Secrets stay out of logs and responses.** That covers signing secrets, passwords, session tokens, `SECRETS_KEY`, the sign-in address and the receiver's address.
 - **Workflows pin actions to a commit SHA** and ask for no permission they do not use. None of them holds a Cloudflare credential.

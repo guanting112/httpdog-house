@@ -5,7 +5,7 @@
 // here, and deploy with `make deploy-ui`, which builds first.
 //
 // This file is committed, so what is yours stays out of it: the database id and your two hostnames
-// go in deploy.local.env (see deploy.local.env.example), and `make deploy-ui` puts them into the
+// go in deploy.first.env (see deploy.env.example), and `make deploy-ui` puts them into the
 // generated config. The values below are examples; deploying refuses to go on if they are
 // replaced here.
 {
@@ -17,7 +17,7 @@
     {
       "binding": "DB",
       "database_name": "httpdog-house",
-      // An example: the real id is DATABASE_ID in deploy.local.env
+      // An example: the real id is DATABASE_ID in deploy.first.env
       "database_id": "00000000-0000-0000-0000-000000000000",
       "migrations_dir": "migrations"
     }
@@ -36,7 +36,7 @@
   "vars": {
     // Where httpdog should POST: the address of the ingest Worker, ending in /alerts.
     // The keys page shows it in the lines to copy to a host. An example: a deployment gets
-    // https://<INGEST_DOMAIN>/alerts, from deploy.local.env
+    // https://<INGEST_DOMAIN>/alerts, from deploy.first.env
     "INGEST_URL": "https://hook.example.com/alerts"
   },
 
@@ -50,7 +50,12 @@
 
   // SECRETS_KEY is a secret, not a var: set it with `make secrets`.
 
-  // No address here: a deployment is served from the hostname in UI_DOMAIN of deploy.local.env,
+  // No email here either. With email notifications on (NOTIFY_FROM and NOTIFY_TO in
+  // deploy.first.env), the generated config gets what server/plugins/notify.ts needs: the binding
+  // EMAIL that sends, limited to those two addresses; the deployment's queue, whose messages say
+  // an alert arrived; a timer every minute; and NOTIFY_FROM, NOTIFY_TO and UI_ORIGIN as vars.
+
+  // No address here: a deployment is served from the hostname in UI_DOMAIN of deploy.first.env,
   // and from nowhere else. The generated config always gets:
   //
   // "routes": [{ "pattern": "<UI_DOMAIN>", "custom_domain": true }],

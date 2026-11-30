@@ -1,29 +1,33 @@
-// A whole first deployment in one command (`make setup`), and safe to run again: every step looks
-// at what is already there and does only what is missing.
+// A whole first deployment in one command (`make setup DEPLOY=<name>`), and safe to run again:
+// every step looks at what is already there and does only what is missing.
 //
-//   before anything: the two hostnames of the deployment must be in deploy.local.env. Without them
-//      it stops, having written the file if it was not there, and says what to put in it, and
-//      what ENTRY_PATH and INGEST_PATH in the same file are
+//   before anything: the deployment is named (DEPLOY), and its file has the two hostnames of the
+//      deployment. Without them it stops, having written the file if it was not there, and says
+//      what to put in it
 //   1. log in to Cloudflare if this machine is not logged in, then say which account that is, and
 //      which two Workers and which database it is about to make or use, and go on only after a yes
-//      (and note two new paths in deploy.local.env, unless it has them: the one address of the UI
-//      that lets a browser in, and the one address the receiver takes alerts at)
-//   2. create the D1 database and note its id in deploy.local.env
+//      (and note two new paths in the file, unless it has them: the one address of the UI that lets
+//      a browser in, and the one address the receiver takes alerts at)
+//   2. create the D1 database and note its id in the file
 //   3. create the tables
-//   4. upload the receiver, at its hostname
-//   5. build and upload the UI, at its hostname
-//   6. give both Workers the same new SECRETS_KEY
-//   7. make the first admin
+//   4. with email notifications on (NOTIFY_FROM and NOTIFY_TO in the file), create their queue
+//   5. upload the receiver, at its hostname
+//   6. build and upload the UI, at its hostname
+//   7. give both Workers the same new SECRETS_KEY
+//   8. make the first admin
 //
-// The file is the one scripts/deploy-config.ts reads; with DEPLOY_ENV=deploy.<name>.env it sets
-// up another deployment in the same account, whose Workers and database end in -<name>. After
-// this, `make deploy` is all an update needs.
+// `bun scripts/setup.ts queue` does step 4 alone, for `make deploy`: a deployment that turns
+// notifications on later needs the queue before its receiver is uploaded.
+//
+// The file is the one scripts/deploy-config.ts reads: deploy.first.env for the first deployment,
+// deploy.<name>.env for another one in the same account, whose Workers and database end in
+// -<name>. After this, `make deploy` with the same DEPLOY is all an update needs.
 
 import { closeSync, constants, existsSync, openSync, readdirSync, readFileSync, readSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { USERNAME } from '../server/utils/password'
 import { isEntryPath, newEntryPath } from '../shared/door'
-import { deploymentNames, entryUrl, HOSTNAMES_NEEDED, INGEST_DEPLOY, ingestUrl, LOCAL, LOCAL_EXAMPLE, otherDeployments, parseEnv, readDomains, readSuffix, ROOT, sharedWith, suffixOf, UI_DEPLOY } from './deploy-config'
+import { deployFile, deploymentNames, entryUrl, EXAMPLE_FILE, hostnamesNeeded, INGEST_DEPLOY, ingestUrl, makeCommand, otherDeployments, parseEnv, readDomains, readNotify, readSuffix, ROOT, sharedWith, suffixOf, UI_DEPLOY } from './deploy-config'
 
 const WRANGLER = ['bunx', 'wrangler']
 const MAKE = ['make', '--no-print-directory']
@@ -44,25 +48,6 @@ export interface Shell {
   /** The names of the files at the top of the checkout, where the other deployments' files are */
   files(): string[]
 }
-
-/**
- * Said together with the hostnames, while the file is open anyway: what the two paths in it are.
- * Someone who learns of them only at the end has missed the chance to pick names of their own,
- * and the receiver's is the one that is costly to change later. No path is in it.
- */
-export const PATHS_NOTE = `While you are in that file, two more lines are worth knowing. Both may stay empty: \`make setup\`
-writes 16 random characters into each. Or put a name of your own that nobody would guess
-(8 to 64 letters, digits, dashes and underscores).
-
-  ENTRY_PATH    the last piece of the address you will sign in at,
-                https://<UI_DOMAIN>/<ENTRY_PATH>. It is the only way in: the hostname alone
-                answers "not found".
-  INGEST_PATH   a piece of the address httpdog sends to,
-                https://<INGEST_DOMAIN>/<INGEST_PATH>/alerts. The receiver answers "not found"
-                at every other. Settle it before a host sends to it: changing it later means
-                changing it on every host.
-
-\`make setup\` ends by showing both addresses, and \`make entry\` shows them again.`
 
 /** A step that could not be done. The message says what to do about it */
 export class SetupError extends Error {}
@@ -115,16 +100,47 @@ export function readLogin(whoamiJson: string): Login | undefined {
 }
 
 /**
+ * The queue of email notifications, made unless the account has it. The receiver's config names
+ * it, and uploading the receiver fails while it does not exist. A queue has no secret in it and
+ * nothing to lose, so there is nothing to ask before making one
+ */
+export async function ensureQueue(shell: Shell, name: string): Promise<void> {
+  const info = await shell.capture([...WRANGLER, 'queues', 'info', name, '-c', INGEST_DEPLOY])
+  if (info.code === 0) {
+    shell.log(`the queue ${name} is there already`)
+    return
+  }
+  // anything but "it is not there" (no network, no login) is said as it is, not answered with a create
+  if (!`${info.stdout}\n${info.stderr}`.includes('does not exist')) {
+    throw new SetupError(`Could not look up the queue ${name}.\n${info.stderr.trim()}`)
+  }
+  const created = await shell.run([...WRANGLER, 'queues', 'create', name, '-c', INGEST_DEPLOY])
+  if (created.code !== 0) throw new SetupError(`Could not create the queue ${name}.`)
+}
+
+/**
+ * The queue of a deployment's email notifications, when they are on; nothing when they are off.
+ * `make deploy` runs this before it uploads the receiver
+ */
+export async function notifyQueue(shell: Shell, file: string): Promise<void> {
+  const env = parseEnv(shell.read(file) ?? '')
+  if (!readNotify(env, file)) return
+  await ensureQueue(shell, deploymentNames(readSuffix(file, env)).queue)
+}
+
+/**
  * Said when another deployment's file is written: the file's name is the deployment's name, and
  * it is written down nowhere else
  */
 export function namedAfter(file: string, suffix: string): string {
   const names = deploymentNames(suffix)
-  return `This deployment's names come from the file's name: its Workers are ${names.ui} and ${names.ingest}, and its database is ${names.database}. Keep the file's name: under another one, it is another deployment.`
+  return `Its Workers will be ${names.ui} and ${names.ingest}, its database ${names.database}: the names come from its name, so keep it.`
 }
 
-/** The file of the deployment to set up: deploy.local.env, unless DEPLOY_ENV names another */
-export async function setup(shell: Shell, file = LOCAL): Promise<{ ui: string; receiver: string }> {
+/** Sets up the deployment whose file is `file`: deploy.<name>.env, for the DEPLOY=<name> it was run with */
+export async function setup(shell: Shell, file: string): Promise<{ ui: string; receiver: string; notify: boolean }> {
+  // the line to run again: always with the file, as every command of a deployment is
+  const rerun = makeCommand('setup', file)
   const nothingYet = (error: unknown) => new SetupError(`Nothing was set up yet.\n\n${error instanceof Error ? error.message : error}`)
   // The file's name first: it names the deployment, and a name of another shape is not one Git ignores
   let suffix: string | undefined
@@ -137,37 +153,36 @@ export async function setup(shell: Shell, file = LOCAL): Promise<{ ui: string; r
   // Before anything, and before anyone is asked anything: the two hostnames. They are the one thing
   // a person has to decide, and a deployment without them is not made
   if (shell.read(file) === null) {
-    const example = shell.read(LOCAL_EXAMPLE)
-    if (example === null) throw new SetupError(`${LOCAL_EXAMPLE} is missing; is this a complete checkout?`)
+    const example = shell.read(EXAMPLE_FILE)
+    if (example === null) throw new SetupError(`${EXAMPLE_FILE} is missing; is this a complete checkout?`)
     shell.write(file, example)
     const named = suffix ? `\n\n${namedAfter(file, suffix)}` : ''
-    throw new SetupError(`Nothing was set up yet. ${file} was written: what is yours about this deployment is kept there, and Git ignores it.${named}\n\n${HOSTNAMES_NEEDED}\n\n${PATHS_NOTE}\n\nThen run \`make setup\` again.`)
+    throw new SetupError(`Nothing was set up yet. Wrote ${file}, which Git ignores.${named}\n\n${hostnamesNeeded(file)}\n\nThen run \`${rerun}\` again.`)
   }
   const values = () => parseEnv(shell.read(file) ?? '')
   const set = (key: string, value: string) => shell.write(file, setEnvValue(shell.read(file) ?? '', key, value))
   let domains: { uiDomain: string; ingestDomain: string }
   try {
-    domains = readDomains(values())
+    domains = readDomains(values(), file)
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    // the note goes with the hostnames being missing, not with one of them being mistyped
-    const note = message === HOSTNAMES_NEEDED ? `\n\n${PATHS_NOTE}` : ''
-    throw new SetupError(`Nothing was set up yet.\n\n${message}${note}\n\nThen run \`make setup\` again.`)
+    throw new SetupError(`Nothing was set up yet.\n\n${error instanceof Error ? error.message : error}\n\nThen run \`${rerun}\` again.`)
   }
   // What else the checkout alone can tell, before Cloudflare is looked at: a NAME_SUFFIX of an
-  // older file that disagrees with the file's name, and a file that shares a database or a hostname
-  // with another deployment's file
+  // older file that disagrees with the file's name, a file that shares a database or a hostname
+  // with another deployment's file, and the addresses of email notifications
+  let notify: boolean
   try {
     suffix = readSuffix(file, values())
     const shared = sharedWith(file, values(), otherDeployments(file, shell.files(), shell.read))
     if (shared) throw new Error(shared)
+    notify = readNotify(values(), file) !== undefined
   } catch (error) {
     throw nothingYet(error)
   }
   const names = deploymentNames(suffix)
 
   let step = 0
-  const say = (title: string) => shell.log(`\n[${++step}/7] ${title}`)
+  const say = (title: string) => shell.log(`\n[${++step}/8] ${title}`)
   const must = async (command: string[], failure: string) => {
     const result = await shell.run(command)
     if (result.code !== 0) throw new SetupError(failure)
@@ -179,7 +194,7 @@ export async function setup(shell: Shell, file = LOCAL): Promise<{ ui: string; r
     if (n === undefined) throw new SetupError(`Could not read from the database.\n${result.stderr.trim()}`)
     return n
   }
-  const again = 'Nothing is lost: run `make setup` again once that is sorted out, and it carries on from here.'
+  const again = `Nothing is lost: run \`${rerun}\` again once that is sorted out, and it carries on from here.`
 
   // Which account, said out loud and agreed to before anything is created in it. "Already logged
   // in" is not an answer: a machine may be logged in to an account from another day's work
@@ -201,7 +216,7 @@ export async function setup(shell: Shell, file = LOCAL): Promise<{ ui: string; r
     target = login.accounts.find(({ id }) => id === shell.accountId)
     if (!target) {
       const list = login.accounts.map(({ name, id }) => `  ${id}  ${name}`).join('\n')
-      throw new SetupError(`${login.email} can reach more than one Cloudflare account:\n${list}\nSay which one to use: CLOUDFLARE_ACCOUNT_ID=<id> make setup`)
+      throw new SetupError(`${login.email} can reach more than one Cloudflare account:\n${list}\nSay which one to use: CLOUDFLARE_ACCOUNT_ID=<id> ${rerun}`)
     }
   }
   if (!target) throw new SetupError(`${login.email} has no Cloudflare account to deploy to.`)
@@ -224,12 +239,12 @@ export async function setup(shell: Shell, file = LOCAL): Promise<{ ui: string; r
     const found = databases.find(({ uuid }) => uuid === noted)
     if (!found) {
       throw new SetupError(
-        `DATABASE_ID in ${file} is not a database of "${target.name}". If this deployment is in another account, log in to that one; if its database was deleted, empty DATABASE_ID and \`make setup\` makes a new one.`,
+        `DATABASE_ID in ${file} is not a database of "${target.name}". If this deployment is in another account, log in to that one; if its database was deleted, empty DATABASE_ID and \`${rerun}\` makes a new one.`,
       )
     }
     if (found.name !== names.database) {
       throw new SetupError(
-        `DATABASE_ID in ${file} is the database ${found.name}, and this deployment's is ${names.database}: the name follows from the file's name. Was ${file} copied from another deployment's file? A file for another deployment starts from ${LOCAL_EXAMPLE}: copy that over ${file} and put its two hostnames back in.`,
+        `DATABASE_ID in ${file} is the database ${found.name}, and this deployment's is ${names.database}: the name follows from the file's name. Was ${file} copied from another deployment's file? A file for another deployment starts from ${EXAMPLE_FILE}: copy that over ${file} and put its two hostnames back in.`,
       )
     }
     database = `as in ${file}`
@@ -237,15 +252,16 @@ export async function setup(shell: Shell, file = LOCAL): Promise<{ ui: string; r
     existing = databases.find(({ name }) => name === names.database)?.uuid
     database = existing ? 'one the account already has, used as it is' : 'to be created'
   }
-  const width = Math.max(names.ui.length, names.ingest.length, names.database.length)
+  const width = Math.max(names.ui.length, names.ingest.length, names.database.length, notify ? names.queue.length : 0)
   shell.log(`${file}:`)
   shell.log(`  ${names.ui.padEnd(width)}  the UI, at ${domains.uiDomain}`)
   shell.log(`  ${names.ingest.padEnd(width)}  the receiver, at ${domains.ingestDomain}`)
   shell.log(`  ${names.database.padEnd(width)}  the database, ${database}`)
+  if (notify) shell.log(`  ${names.queue.padEnd(width)}  the queue of email notifications, made if the account does not have it`)
   const answer = shell.ask(`Logged in as ${login.email}. Set up httpdog-house in "${target.name}"? (y/n): `)
-  if (answer === null) throw new SetupError('There is no terminal to confirm the account on, so nothing was done. Run `make setup` in a terminal.')
+  if (answer === null) throw new SetupError(`There is no terminal to confirm the account on, so nothing was done. Run \`${rerun}\` in a terminal.`)
   if (!/^y(es)?$/i.test(answer.trim())) {
-    throw new SetupError('Stopped before changing anything. To use another login: `bunx wrangler logout`, then `make setup` again.')
+    throw new SetupError(`Stopped before changing anything. To use another login: \`bunx wrangler logout\`, then \`${rerun}\` again.`)
   }
 
   // The entry path: the one address of the UI that answers a browser it has not seen. Made here
@@ -254,14 +270,14 @@ export async function setup(shell: Shell, file = LOCAL): Promise<{ ui: string; r
     set('ENTRY_PATH', newEntryPath())
     shell.log(`noted a new entry path in ${file}: the UI will answer "not found" everywhere but there`)
   } else if (!isEntryPath(values().ENTRY_PATH)) {
-    throw new SetupError(`ENTRY_PATH in ${file} must be 8 to 64 letters, digits, dashes and underscores. Empty it and \`make setup\` writes a new one.`)
+    throw new SetupError(`ENTRY_PATH in ${file} must be 8 to 64 letters, digits, dashes and underscores. Empty it and \`${rerun}\` writes a new one.`)
   }
   // And the same for the receiver: the piece of its address that nobody would guess
   if (!values().INGEST_PATH) {
     set('INGEST_PATH', newEntryPath())
     shell.log(`noted a new path for the receiver in ${file}: it will take alerts at that address and answer "not found" at every other`)
   } else if (!isEntryPath(values().INGEST_PATH)) {
-    throw new SetupError(`INGEST_PATH in ${file} must be 8 to 64 letters, digits, dashes and underscores. Empty it and \`make setup\` writes a new one.`)
+    throw new SetupError(`INGEST_PATH in ${file} must be 8 to 64 letters, digits, dashes and underscores. Empty it and \`${rerun}\` writes a new one.`)
   }
 
   say('Database')
@@ -284,6 +300,16 @@ export async function setup(shell: Shell, file = LOCAL): Promise<{ ui: string; r
 
   say('Tables')
   await must([...MAKE, 'db-migrate'], `Could not create the tables. ${again}`)
+
+  // Before the receiver: its config names the queue, and uploading it fails without one
+  say('Email notifications')
+  if (notify) {
+    await ensureQueue(shell, names.queue).catch((error: Error) => {
+      throw new SetupError(`${error.message} ${again}`)
+    })
+  } else {
+    shell.log(`off: NOTIFY_FROM and NOTIFY_TO in ${file} are empty (docs/deploying.md, "Email notifications")`)
+  }
 
   // Cloudflare makes the DNS record and the certificate of each hostname as its Worker is uploaded
   say('Receiver')
@@ -309,7 +335,7 @@ export async function setup(shell: Shell, file = LOCAL): Promise<{ ui: string; r
     if ((await count('SELECT count(*) AS n FROM signing_keys')) > 0) {
       throw new SetupError(
         'Only one of the two Workers has SECRETS_KEY, and signing keys are already stored. A new key makes them unreadable:\n' +
-          'run `make secrets FORCE=1`, then make the keys again on the keys page with "use one I already have".',
+          `run \`${makeCommand('secrets', file)} FORCE=1\`, then make the keys again on the keys page with "use one I already have".`,
       )
     }
     await must([...MAKE, 'secrets', 'FORCE=1'], `Could not set SECRETS_KEY. ${again}`)
@@ -317,9 +343,9 @@ export async function setup(shell: Shell, file = LOCAL): Promise<{ ui: string; r
 
   say('First admin')
   if ((await count("SELECT count(*) AS n FROM users WHERE role = 'admin'")) > 0) {
-    shell.log('there is one already (`make admin NAME=you` gives an account a new password)')
+    shell.log(`there is one already (\`${makeCommand('admin', file)} NAME=you\` gives an account a new password)`)
   } else {
-    const later = 'Everything else is in place: run `make admin NAME=you` to make the first admin.'
+    const later = `Everything else is in place: run \`${makeCommand('admin', file)} NAME=you\` to make the first admin.`
     let name = ''
     // Asked again after an answer that is not a name, an empty one included, but not for ever
     for (let attempt = 0; !USERNAME.test(name); attempt++) {
@@ -335,8 +361,17 @@ export async function setup(shell: Shell, file = LOCAL): Promise<{ ui: string; r
   return {
     ui: entryUrl({ uiDomain: domains.uiDomain, entryPath: values().ENTRY_PATH! }),
     receiver: ingestUrl({ ingestDomain: domains.ingestDomain, ingestPath: values().INGEST_PATH! }),
+    notify,
   }
 }
+
+/**
+ * Said at the end when notifications are on. Two things only a person can do, in the dashboard:
+ * Cloudflare has them in no command that setup could run
+ */
+export const notifyNote = (file: string) => `  Email notifications are on. Before the first one can arrive, in the Cloudflare dashboard under
+  Email Service: onboard the domain of NOTIFY_FROM (check its DMARC record first: docs/deploying.md),
+  and verify NOTIFY_TO. Then \`${makeCommand('notify-test', file)} SECRET=... INSTANCE=...\` sends an alert through.`
 
 /**
  * Throws away what was typed before a question was asked. The steps take a while, and an Enter
@@ -385,20 +420,29 @@ export function terminal(): Shell {
   }
 }
 
-if (import.meta.main) {
+/** The deployment's file, from DEPLOY=<name>: there is no default */
+const chosenFile = () => deployFile(process.env, readdirSync(ROOT), process.env.MAKE_GOAL)
+
+if (import.meta.main && process.argv[2] === 'queue') {
   try {
-    const { ui, receiver } = await setup(terminal(), LOCAL)
+    await notifyQueue(terminal(), chosenFile())
+  } catch (error) {
+    console.error(`error: ${error instanceof Error ? error.message : error}`)
+    process.exit(1)
+  }
+} else if (import.meta.main) {
+  try {
+    const file = chosenFile()
+    const { ui, receiver, notify } = await setup(terminal(), file)
     console.log('\nDone.')
     console.log(`  Sign in:         ${ui}`)
     console.log(`  httpdog POSTs:   ${receiver}`)
     console.log('')
-    console.log('  Keep the sign-in address: it is the only one that lets a browser in. The hostname alone,')
-    console.log('  and every other address, answers "not found" until a browser has been there once.')
-    console.log('  The receiver takes alerts at its address only; the keys page shows it for each host.')
-    console.log(`  Both are in ${LOCAL}; \`make entry\` shows them again.`)
-    console.log('  A new hostname can take a minute or two to answer, while its certificate is made.')
+    console.log('  Keep the sign-in address: everything else answers "not found". A new hostname can take')
+    console.log(`  a minute or two to answer. \`${makeCommand('entry', file)}\` shows both addresses again.`)
     console.log('  Next: on the keys page, make a key and follow "set up a host".')
-    console.log('  Later: `git pull && make deploy` brings a deployment up to date.')
+    console.log(`  To update later: git pull && ${makeCommand('deploy', file)}`)
+    if (notify) console.log(`\n${notifyNote(file)}`)
   } catch (error) {
     // A SetupError, or what deploy-config.ts says about a value in the file
     console.error(`\nerror: ${error instanceof Error ? error.message : error}`)
