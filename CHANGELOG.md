@@ -7,11 +7,14 @@ Notable changes in each version. A version is a tag on `main`, such as `v0.1.0`,
 ### Added
 
 - Email notifications, off until a deployment turns them on with `NOTIFY_FROM` and `NOTIFY_TO` in its file. An email goes out within seconds of an alert, and after that at most one a minute, with the number of alerts from each instance and rule and links to them, never what the requests held. Cloudflare's Email Service sends them to an address verified in the account. The receiver rings a doorbell on a queue after it stores an alert, the UI Worker sends the email, and a timer every minute catches what a doorbell missed. See [docs/deploying.md](docs/deploying.md#email-notifications).
-- `make notify-test SECRET=... INSTANCE=...` sends one signed alert to the deployed receiver, to see it through to the email.
+- `make notify-test DEPLOY_ENV=... SECRET=... INSTANCE=...` sends one signed alert to the deployed receiver, to see it through to the email.
 - A new table, `notify_state`, which `make deploy` creates. It stays empty while notifications are off.
 
 ### Changed
 
+- Every command that reaches a deployment names its file, the first deployment's too: `make deploy DEPLOY_ENV=deploy.local.env`. Without `DEPLOY_ENV` it no longer falls back to `deploy.local.env`; it stops before anything and lists the files in the checkout. Local development, the checks and `make dry-run` need none.
+- `make deploy` reads the deployment's file before it runs the checks, so a missing or wrong `DEPLOY_ENV` stops it at once.
+- `deploy.local.env.example` and what `make setup` prints are shorter.
 - `make deploy` and `make setup` make the queue of email notifications when they are on and the account does not have it, before the receiver is uploaded. With notifications off, nothing about a deployment changes.
 
 ## [0.2.0] - 2026-11-19

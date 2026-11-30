@@ -56,10 +56,10 @@ INGEST_DOMAIN=hook.example.com
 Then:
 
 ```bash
-make setup
+make setup DEPLOY_ENV=deploy.local.env
 ```
 
-Without the two hostnames `make setup` sets nothing up: it stops and says what is missing. There are no DNS records or certificates to add: Cloudflare makes them when the Workers are uploaded.
+Every command that reaches Cloudflare names the deployment's file this way; none picks one for you. Without the two hostnames `make setup` sets nothing up: it stops and says what is missing. There are no DNS records or certificates to add: Cloudflare makes them when the Workers are uploaded.
 
 `make setup` is the whole first deployment:
 
@@ -69,9 +69,9 @@ Without the two hostnames `make setup` sets nothing up: it stops and says what i
 4. gives both the key that encrypts stored secrets, which is kept nowhere else,
 5. asks for a username and a password, and makes that account the first admin.
 
-It ends with the two addresses: `https://<UI_DOMAIN>/<entry path>` to sign in at, and `https://<INGEST_DOMAIN>/<path>/alerts` for your httpdogs. **Keep the first one: it is the only address that lets a browser in.** `make entry` shows both again. A new hostname can take a minute or two to answer. If a step fails, sort out what it says and run `make setup` again: it carries on from where it stopped.
+It ends with the two addresses: `https://<UI_DOMAIN>/<entry path>` to sign in at, and `https://<INGEST_DOMAIN>/<path>/alerts` for your httpdogs. **Keep the first one: it is the only address that lets a browser in.** `make entry DEPLOY_ENV=deploy.local.env` shows both again. A new hostname can take a minute or two to answer. If a step fails, sort out what it says and run the same `make setup` again: it carries on from where it stopped.
 
-Later, `git pull && make deploy` brings your deployment up to date.
+Later, `git pull && make deploy DEPLOY_ENV=deploy.local.env` brings your deployment up to date.
 
 For more than one deployment in the same account, see [More than one deployment in an account](docs/deploying.md#more-than-one-deployment-in-an-account).
 
@@ -105,6 +105,8 @@ Then `sudo systemctl restart httpdog`. A reload does not read `secrets.env` agai
 If httpdog logs `webhook attempt N failed` with a 401, open **rejected**: it lists what the receiver turned away and why (wrong secret, a name no key lists, a clock that is off).
 
 ## Day to day
+
+Each `make` command below goes with your deployment's file, as in `make entry DEPLOY_ENV=deploy.local.env`.
 
 - **Keys.** A key is one secret plus the instance names allowed to use it; `web-*` covers `web-01` and `web-02`. To change a secret without losing alerts, add a second key, move the hosts to it, then delete the old one.
 - **People.** An admin manages keys and users; a viewer reads. Accounts are made on the **users** page.

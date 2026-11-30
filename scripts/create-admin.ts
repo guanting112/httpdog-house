@@ -81,7 +81,7 @@ const sql = `
 `
 
 // -c: after a build, wrangler would otherwise follow .wrangler/deploy to the generated config.
-// The real database is named only in the config `make admin` generates from deploy.local.env;
+// The real database is named only in the config `make admin` generates from the deployment's file;
 // wrangler.jsonc has an example id, which is all the local database needs
 const config = where === '--remote' ? 'ingest/wrangler.deploy.json' : 'wrangler.jsonc'
 const wrangler = Bun.spawn(['bunx', 'wrangler', 'd1', 'execute', DATABASE, where, '-c', config, '--yes', '--command', sql], {

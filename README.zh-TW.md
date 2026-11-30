@@ -56,10 +56,10 @@ INGEST_DOMAIN=hook.example.com
 然後:
 
 ```bash
-make setup
+make setup DEPLOY_ENV=deploy.local.env
 ```
 
-沒有填這兩個主機名稱,`make setup` 什麼都不會建立:它會停下來,告訴你缺了什麼。DNS 紀錄和憑證都不用自己加:上傳 Worker 時 Cloudflare 會建立。
+每個會連到 Cloudflare 的指令都要像這樣指定部署的檔案,不會替你選。沒有填這兩個主機名稱,`make setup` 什麼都不會建立:它會停下來,告訴你缺了什麼。DNS 紀錄和憑證都不用自己加:上傳 Worker 時 Cloudflare 會建立。
 
 `make setup` 就是第一次部署的全部:
 
@@ -69,9 +69,9 @@ make setup
 4. 給兩者同一把用來加密 secret 的金鑰,這把金鑰不會存在其他地方,
 5. 問你使用者名稱與密碼,並把這個帳號設為第一個管理員。
 
-最後它會印出兩個網址:登入用的 `https://<UI_DOMAIN>/<入口路徑>`,以及給 httpdog 的 `https://<INGEST_DOMAIN>/<路徑>/alerts`。**第一個請留好:只有這個網址能讓瀏覽器進來。** `make entry` 可以再顯示這兩個網址。新的主機名稱可能要一兩分鐘才會有回應。如果某一步失敗,照它說的處理後再執行一次 `make setup`,它會從停下來的地方接著做。
+最後它會印出兩個網址:登入用的 `https://<UI_DOMAIN>/<入口路徑>`,以及給 httpdog 的 `https://<INGEST_DOMAIN>/<路徑>/alerts`。**第一個請留好:只有這個網址能讓瀏覽器進來。** `make entry DEPLOY_ENV=deploy.local.env` 可以再顯示這兩個網址。新的主機名稱可能要一兩分鐘才會有回應。如果某一步失敗,照它說的處理後再執行一次同樣的 `make setup`,它會從停下來的地方接著做。
 
-之後用 `git pull && make deploy` 更新你的部署。
+之後用 `git pull && make deploy DEPLOY_ENV=deploy.local.env` 更新你的部署。
 
 要在同一個帳號放多套部署,請看[同一個帳號放多套部署](docs/deploying.zh-TW.md#同一個帳號放多套部署)。
 
@@ -105,6 +105,8 @@ notifiers:
 如果 httpdog 的 log 出現 `webhook attempt N failed` 而且是 401,請打開 **rejected** 頁面:那裡列出接收端拒絕了什麼、為什麼拒絕(secret 不對、名稱沒有金鑰登記、時鐘不準)。
 
 ## 日常使用
+
+下面每個 `make` 指令都要加上你的部署檔案,例如 `make entry DEPLOY_ENV=deploy.local.env`。
 
 - **金鑰。** 一把金鑰是一組 secret,加上可以使用它的 instance 名稱;`web-*` 涵蓋 `web-01` 與 `web-02`。要更換 secret 又不漏接告警,就新增第二把金鑰,把主機逐一換過去,再刪掉舊的。
 - **使用者。** admin 管理金鑰與使用者,viewer 只能看。帳號在 **users** 頁面建立。

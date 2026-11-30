@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { applyValues, behindTheDoor, deploymentNames, entryUrl, ingestUrl, leak, limiterNamespace, otherDeployments, parseEnv, PLACEHOLDER, readDomains, readNotify, readSuffix, readValues, sharedWith, suffixOf, type WranglerConfig } from '../scripts/deploy-config'
+import { applyValues, behindTheDoor, deployFile, deploymentNames, entryUrl, ingestUrl, leak, limiterNamespace, LOCAL, otherDeployments, parseEnv, PLACEHOLDER, readDomains, readNotify, readSuffix, readValues, sharedWith, suffixOf, type WranglerConfig } from '../scripts/deploy-config'
 
 const ID = '0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0'
 /** What every deployment has to have: its two hostnames */
@@ -30,10 +30,10 @@ describe('deploy.local.env', () => {
   })
 
   test('needs a real database id', () => {
-    expect(() => readValues({ ...HOSTS })).toThrow('DATABASE_ID is not set')
-    expect(() => readValues({ ...HOSTS, DATABASE_ID: PLACEHOLDER })).toThrow('DATABASE_ID is not set')
-    expect(() => readValues({ ...HOSTS, DATABASE_ID: 'httpdog-house' })).toThrow('does not look like')
-    expect(readValues({ ...FILE, NAME_SUFFIX: '', RETENTION_DAYS: '', MAX_SKEW_SECS: '' })).toEqual(VALUES)
+    expect(() => readValues({ ...HOSTS }, LOCAL)).toThrow('DATABASE_ID is not set')
+    expect(() => readValues({ ...HOSTS, DATABASE_ID: PLACEHOLDER }, LOCAL)).toThrow('DATABASE_ID is not set')
+    expect(() => readValues({ ...HOSTS, DATABASE_ID: 'httpdog-house' }, LOCAL)).toThrow('does not look like')
+    expect(readValues({ ...FILE, NAME_SUFFIX: '', RETENTION_DAYS: '', MAX_SKEW_SECS: '' }, LOCAL)).toEqual(VALUES)
   })
 })
 
@@ -41,37 +41,37 @@ describe('the two hostnames', () => {
   test('there is no deployment without both: nothing is read past them', () => {
     const incomplete: Record<string, string>[] = [{}, { UI_DOMAIN: 'alerts.example.com' }, { INGEST_DOMAIN: 'hook.example.com' }, { UI_DOMAIN: '', INGEST_DOMAIN: '' }]
     for (const env of incomplete) {
-      expect(() => readDomains(env)).toThrow('Two hostnames of your own are needed first')
+      expect(() => readDomains(env, LOCAL)).toThrow('Put two hostnames of your own in deploy.local.env')
       // and the database id does not get a deploy past it
-      expect(() => readValues({ ...env, DATABASE_ID: ID })).toThrow('Two hostnames of your own are needed first')
+      expect(() => readValues({ ...env, DATABASE_ID: ID }, LOCAL)).toThrow('Put two hostnames of your own in deploy.local.env')
     }
   })
 
-  test('what is said when they are missing names both values and rules out workers.dev', () => {
+  test('what is said when they are missing names both values and the file they go in', () => {
     const said = (() => {
       try {
-        readDomains({})
+        readDomains({}, LOCAL)
       } catch (error) {
         return (error as Error).message
       }
     })()!
     expect(said).toContain('UI_DOMAIN=')
     expect(said).toContain('INGEST_DOMAIN=')
-    expect(said).toContain('never served from workers.dev')
+    expect(said).toContain('in deploy.local.env')
   })
 
   test('each is a hostname alone, and the two are different', () => {
-    expect(() => readDomains({ ...HOSTS, UI_DOMAIN: 'https://alerts.example.com' })).toThrow('UI_DOMAIN')
-    expect(() => readDomains({ ...HOSTS, INGEST_DOMAIN: 'hook.example.com/alerts' })).toThrow('INGEST_DOMAIN')
-    expect(() => readDomains({ ...HOSTS, UI_DOMAIN: 'localhost' })).toThrow('UI_DOMAIN')
-    expect(() => readDomains({ UI_DOMAIN: 'house.example.com', INGEST_DOMAIN: 'House.Example.com' })).toThrow('are the same')
-    expect(readDomains({ UI_DOMAIN: 'Alerts.Example.com', INGEST_DOMAIN: 'hook.example.com' })).toEqual({ uiDomain: 'alerts.example.com', ingestDomain: 'hook.example.com' })
+    expect(() => readDomains({ ...HOSTS, UI_DOMAIN: 'https://alerts.example.com' }, LOCAL)).toThrow('UI_DOMAIN')
+    expect(() => readDomains({ ...HOSTS, INGEST_DOMAIN: 'hook.example.com/alerts' }, LOCAL)).toThrow('INGEST_DOMAIN')
+    expect(() => readDomains({ ...HOSTS, UI_DOMAIN: 'localhost' }, LOCAL)).toThrow('UI_DOMAIN')
+    expect(() => readDomains({ UI_DOMAIN: 'house.example.com', INGEST_DOMAIN: 'House.Example.com' }, LOCAL)).toThrow('are the same')
+    expect(readDomains({ UI_DOMAIN: 'Alerts.Example.com', INGEST_DOMAIN: 'hook.example.com' }, LOCAL)).toEqual({ uiDomain: 'alerts.example.com', ingestDomain: 'hook.example.com' })
   })
 
   test('the address httpdog is given follows from the receiver hostname and its path, and from nothing else', () => {
     expect(ingestUrl(VALUES)).toBe(ADDRESS)
     // a line left by an older file is not read
-    const values = readValues({ ...FILE, INGEST_URL: 'https://httpdog-house-ingest.someone.workers.dev/alerts' })
+    const values = readValues({ ...FILE, INGEST_URL: 'https://httpdog-house-ingest.someone.workers.dev/alerts' }, LOCAL)
     expect(applyValues(template('wrangler.jsonc'), values, 'ui').vars).toMatchObject({ INGEST_URL: ADDRESS })
   })
 })
@@ -79,9 +79,9 @@ describe('the two hostnames', () => {
 describe('the entry path', () => {
   test('no deploy goes on without one: the UI would answer at its bare hostname', () => {
     const { ENTRY_PATH: _, ...without } = FILE
-    expect(() => readValues(without)).toThrow('ENTRY_PATH is not set')
-    expect(() => readValues({ ...FILE, ENTRY_PATH: '' })).toThrow('ENTRY_PATH is not set')
-    for (const bad of ['short', 'two/parts-here', 'with space1']) expect(() => readValues({ ...FILE, ENTRY_PATH: bad })).toThrow('ENTRY_PATH')
+    expect(() => readValues(without, LOCAL)).toThrow('ENTRY_PATH is not set')
+    expect(() => readValues({ ...FILE, ENTRY_PATH: '' }, LOCAL)).toThrow('ENTRY_PATH is not set')
+    for (const bad of ['short', 'two/parts-here', 'with space1']) expect(() => readValues({ ...FILE, ENTRY_PATH: bad }, LOCAL)).toThrow('ENTRY_PATH')
   })
 
   test('the UI gets it, the receiver does not, and the sign-in address ends in it', () => {
@@ -92,8 +92,8 @@ describe('the entry path', () => {
 
   test('the receiver has a path of its own, and no deploy goes on without it: it would take requests from anyone at /alerts', () => {
     const { INGEST_PATH: _, ...without } = FILE
-    expect(() => readValues(without)).toThrow('INGEST_PATH is not set')
-    for (const bad of ['short', 'two/parts-here', 'alerts']) expect(() => readValues({ ...FILE, INGEST_PATH: bad })).toThrow('INGEST_PATH')
+    expect(() => readValues(without, LOCAL)).toThrow('INGEST_PATH is not set')
+    for (const bad of ['short', 'two/parts-here', 'alerts']) expect(() => readValues({ ...FILE, INGEST_PATH: bad }, LOCAL)).toThrow('INGEST_PATH')
     // the receiver is told its path, the UI only the whole address to show
     expect(applyValues(template('ingest/wrangler.jsonc'), VALUES, 'ingest').vars?.INGEST_PATH).toBe(INGEST)
     expect(applyValues(template('wrangler.jsonc'), VALUES, 'ui').vars?.INGEST_PATH).toBeUndefined()
@@ -117,6 +117,31 @@ describe('the entry path', () => {
     expect(behindTheDoor(behindTheDoor(built))).toEqual(behindTheDoor(built))
     expect(() => behindTheDoor({ name: 'x', assets: { binding: 'ASSETS', directory: '../public' } })).toThrow('handed to anyone')
     expect(() => behindTheDoor({ name: 'x' })).toThrow('handed to anyone')
+  })
+})
+
+describe('which deployment', () => {
+  const checkout = ['README.md', 'deploy.local.env.example', 'deploy.team-a.env', 'deploy.local.env', '.dev.vars']
+
+  test('is the file DEPLOY_ENV names, whatever else the checkout has', () => {
+    expect(deployFile('deploy.team-a.env', checkout, 'deploy')).toBe('deploy.team-a.env')
+    expect(deployFile('deploy.local.env', [], 'deploy')).toBe('deploy.local.env')
+  })
+
+  test('is never picked for you: without DEPLOY_ENV nothing goes on, and the files to choose from are listed', () => {
+    for (const given of [undefined, '']) expect(() => deployFile(given, checkout, 'deploy')).toThrow('Which deployment?')
+    const said = (files: string[], goal?: string) => {
+      try {
+        deployFile(undefined, files, goal)
+      } catch (error) {
+        return (error as Error).message
+      }
+    }
+    // of several, none is put in the line to copy: that would be picking one
+    expect(said(checkout, 'deploy')).toBe('Which deployment? Name its file: make deploy DEPLOY_ENV=<file>\nIn this checkout: deploy.local.env, deploy.team-a.env')
+    expect(said(['deploy.team-a.env'], 'tail-ui')).toStartWith('Which deployment? Name its file: make tail-ui DEPLOY_ENV=deploy.team-a.env\n')
+    expect(said([], 'setup')).toStartWith('Which deployment? Name its file: make setup DEPLOY_ENV=deploy.local.env\nNone is in this checkout yet')
+    expect(said([], '')).toStartWith('Which deployment? Name its file: make <target> DEPLOY_ENV=')
   })
 })
 
@@ -185,23 +210,23 @@ describe('email notifications', () => {
   const ON = { ...FILE, NOTIFY_FROM: 'alerts@example.com', NOTIFY_TO: 'you@example.com' }
 
   test('are on with both addresses and off with neither', () => {
-    expect(readValues(ON).notify).toEqual(NOTIFY)
-    expect(readValues(FILE).notify).toBeUndefined()
-    expect(readValues({ ...FILE, NOTIFY_FROM: '', NOTIFY_TO: '' }).notify).toBeUndefined()
-    expect(readNotify({ NOTIFY_FROM: 'alerts@example.com', NOTIFY_TO: 'you@example.com' })).toEqual(NOTIFY)
+    expect(readValues(ON, LOCAL).notify).toEqual(NOTIFY)
+    expect(readValues(FILE, LOCAL).notify).toBeUndefined()
+    expect(readValues({ ...FILE, NOTIFY_FROM: '', NOTIFY_TO: '' }, LOCAL).notify).toBeUndefined()
+    expect(readNotify({ NOTIFY_FROM: 'alerts@example.com', NOTIFY_TO: 'you@example.com' }, LOCAL)).toEqual(NOTIFY)
   })
 
   test('one address without the other stops the deploy, and says which is missing', () => {
-    expect(() => readValues({ ...FILE, NOTIFY_FROM: 'alerts@example.com' })).toThrow('NOTIFY_TO is empty')
-    expect(() => readValues({ ...FILE, NOTIFY_TO: 'you@example.com' })).toThrow('NOTIFY_FROM is empty')
+    expect(() => readValues({ ...FILE, NOTIFY_FROM: 'alerts@example.com' }, LOCAL)).toThrow('NOTIFY_TO is empty')
+    expect(() => readValues({ ...FILE, NOTIFY_TO: 'you@example.com' }, LOCAL)).toThrow('NOTIFY_FROM is empty')
   })
 
   test('each is one address alone: no name, no list, no hostname without a dot', () => {
     for (const bad of ['you', 'you@', '@example.com', 'You <you@example.com>', 'a@example.com, b@example.com', 'a@example.com;b@example.com', 'you@localhost', 'you @example.com']) {
-      expect(() => readValues({ ...ON, NOTIFY_TO: bad })).toThrow('NOTIFY_TO in deploy.local.env must be one email address alone')
-      expect(() => readValues({ ...ON, NOTIFY_FROM: bad })).toThrow('NOTIFY_FROM')
+      expect(() => readValues({ ...ON, NOTIFY_TO: bad }, LOCAL)).toThrow('NOTIFY_TO in deploy.local.env must be one email address alone')
+      expect(() => readValues({ ...ON, NOTIFY_FROM: bad }, LOCAL)).toThrow('NOTIFY_FROM')
     }
-    expect(readValues({ ...ON, NOTIFY_TO: 'first.last+alerts@mail.example.co.uk' }).notify?.to).toBe('first.last+alerts@mail.example.co.uk')
+    expect(readValues({ ...ON, NOTIFY_TO: 'first.last+alerts@mail.example.co.uk' }, LOCAL).notify?.to).toBe('first.last+alerts@mail.example.co.uk')
   })
 
   test('off, the generated configs are what they were before notifications existed', () => {
@@ -316,19 +341,19 @@ describe('generated configs', () => {
   })
 
   test('the receiver gets its settings, and keeps its defaults for those left empty', () => {
-    const ingestVars = (env: Record<string, string>) => applyValues(template('ingest/wrangler.jsonc'), readValues({ ...FILE, ...env }), 'ingest').vars
+    const ingestVars = (env: Record<string, string>) => applyValues(template('ingest/wrangler.jsonc'), readValues({ ...FILE, ...env }, LOCAL), 'ingest').vars
     expect(ingestVars({ RETENTION_DAYS: '', MAX_SKEW_SECS: '' })).toEqual({ MAX_SKEW_SECS: '300', RETENTION_DAYS: '365', INGEST_PATH: INGEST })
     expect(ingestVars({ RETENTION_DAYS: '30' })).toEqual({ MAX_SKEW_SECS: '300', RETENTION_DAYS: '30', INGEST_PATH: INGEST })
     expect(ingestVars({ RETENTION_DAYS: '0', MAX_SKEW_SECS: '0600' })).toEqual({ MAX_SKEW_SECS: '600', RETENTION_DAYS: '0', INGEST_PATH: INGEST })
     // they are the receiver's alone
-    expect(applyValues(template('wrangler.jsonc'), readValues({ ...FILE, RETENTION_DAYS: '30' }), 'ui').vars).toEqual({ INGEST_URL: ADDRESS, ENTRY_PATH: ENTRY })
+    expect(applyValues(template('wrangler.jsonc'), readValues({ ...FILE, RETENTION_DAYS: '30' }, LOCAL), 'ui').vars).toEqual({ INGEST_URL: ADDRESS, ENTRY_PATH: ENTRY })
   })
 
   test('a setting that is not a whole number stops the deploy, since the receiver would quietly use its default', () => {
     for (const bad of ['30d', '-1', '1.5', 'forever', '1e3']) {
-      expect(() => readValues({ ...FILE, RETENTION_DAYS: bad })).toThrow('RETENTION_DAYS')
+      expect(() => readValues({ ...FILE, RETENTION_DAYS: bad }, LOCAL)).toThrow('RETENTION_DAYS')
     }
-    expect(() => readValues({ ...FILE, MAX_SKEW_SECS: '0' })).toThrow('MAX_SKEW_SECS')
-    expect(() => readValues({ ...FILE, MAX_SKEW_SECS: '5m' })).toThrow('MAX_SKEW_SECS')
+    expect(() => readValues({ ...FILE, MAX_SKEW_SECS: '0' }, LOCAL)).toThrow('MAX_SKEW_SECS')
+    expect(() => readValues({ ...FILE, MAX_SKEW_SECS: '5m' }, LOCAL)).toThrow('MAX_SKEW_SECS')
   })
 })

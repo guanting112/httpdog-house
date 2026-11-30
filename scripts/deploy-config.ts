@@ -17,7 +17,8 @@
 // One file is one deployment, and the file's name is the deployment's name: deploy.local.env has
 // the plain names, and deploy.<name>.env, another deployment in the same Cloudflare account, has
 // <name> on the end of the names of its two Workers and its database. DEPLOY_ENV in the environment
-// says which file to read (the Makefile passes it on).
+// says which file to read (the Makefile passes it on), and every command but `built` stops without
+// it: nothing picks a deployment for you.
 //
 // The Makefile runs these; nothing here uploads anything. On a first deployment scripts/setup.ts
 // fills in the rest of the file, once the two hostnames are in it.
@@ -30,8 +31,8 @@ import { isEntryPath } from '../shared/door'
 export const PLACEHOLDER = '00000000-0000-0000-0000-000000000000'
 
 export const ROOT = resolve(import.meta.dir, '..')
-/** The file of the deployment in hand */
-export const LOCAL = process.env.DEPLOY_ENV || 'deploy.local.env'
+/** The file of the first deployment, the one with the plain names */
+export const LOCAL = 'deploy.local.env'
 export const LOCAL_EXAMPLE = 'deploy.local.env.example'
 const UI_TEMPLATE = 'wrangler.jsonc'
 const INGEST_TEMPLATE = 'ingest/wrangler.jsonc'
@@ -97,6 +98,21 @@ const DEPLOY_FILE = /^deploy\.(.+)\.env$/
 export const isDeployFile = (file: string) => DEPLOY_FILE.test(basename(file))
 
 /**
+ * The file of the deployment a command is for: DEPLOY_ENV, which has to be given. There is no
+ * default: with more than one deployment, the one a default picks can be the wrong one, and the
+ * command then changes it. `files` are those of the checkout, listed to choose from; `goal` is the
+ * make target that was asked for, for the line to type
+ */
+export function deployFile(given: string | undefined, files: string[], goal = '<target>'): string {
+  if (given) return given
+  const found = files.filter(isDeployFile).sort()
+  // one of several is not suggested: copying the line would pick it without looking
+  const example = found.length === 0 ? LOCAL : found.length === 1 ? found[0] : '<file>'
+  const have = found.length ? `In this checkout: ${found.join(', ')}` : `None is in this checkout yet. The first deployment's is ${LOCAL}, another's deploy.<name>.env`
+  throw new Error(`Which deployment? Name its file: make ${goal || '<target>'} DEPLOY_ENV=${example}\n${have}`)
+}
+
+/**
  * The suffix of a deployment, from its file's name: none for deploy.local.env, <name> for
  * deploy.<name>.env. It goes on the end of the names of both Workers and the database, which is
  * what tells two deployments in one account apart. Taken from the name, there is nothing else to
@@ -139,28 +155,27 @@ export function limiterNamespace(base: string, suffix: string): string {
 const HOSTNAME = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i
 
 /** Said wherever the two hostnames are missing: by `make setup` before it starts, and by every deploy */
-export const HOSTNAMES_NEEDED = `Two hostnames of your own are needed first. Put them in ${LOCAL}:
+export const hostnamesNeeded = (file: string) => `Put two hostnames of your own in ${file}:
 
   UI_DOMAIN=alerts.example.com       where you sign in
-  INGEST_DOMAIN=hook.example.com     where httpdog POSTs
+  INGEST_DOMAIN=hook.example.com     where httpdog sends alerts
 
-Each is a name under a domain that is in this Cloudflare account, and that has no DNS record yet:
-Cloudflare makes the record and the certificate. A deployment is never served from workers.dev.`
+Each under a domain in this Cloudflare account, with no DNS record yet.`
 
 /**
  * The two hostnames of a deployment, checked. Both are required: there is no deployment without
  * them. Read on their own by scripts/setup.ts, before there is a database to name.
  */
-export function readDomains(env: Record<string, string>): { uiDomain: string; ingestDomain: string } {
+export function readDomains(env: Record<string, string>, file: string): { uiDomain: string; ingestDomain: string } {
   const read = (name: 'UI_DOMAIN' | 'INGEST_DOMAIN') => {
     const value = env[name] ?? ''
-    if (value && !HOSTNAME.test(value)) throw new Error(`${name} in ${LOCAL} must be a hostname alone, like alerts.example.com`)
+    if (value && !HOSTNAME.test(value)) throw new Error(`${name} in ${file} must be a hostname alone, like alerts.example.com`)
     return value.toLowerCase()
   }
   const uiDomain = read('UI_DOMAIN')
   const ingestDomain = read('INGEST_DOMAIN')
-  if (!uiDomain || !ingestDomain) throw new Error(HOSTNAMES_NEEDED)
-  if (uiDomain === ingestDomain) throw new Error(`UI_DOMAIN and INGEST_DOMAIN in ${LOCAL} are the same. Each Worker needs a hostname of its own`)
+  if (!uiDomain || !ingestDomain) throw new Error(hostnamesNeeded(file))
+  if (uiDomain === ingestDomain) throw new Error(`UI_DOMAIN and INGEST_DOMAIN in ${file} are the same. Each Worker needs a hostname of its own`)
   return { uiDomain, ingestDomain }
 }
 
@@ -171,22 +186,22 @@ export const ingestUrl = (values: { ingestDomain: string; ingestPath: string }) 
 export const entryUrl = (values: { uiDomain: string; entryPath: string }) => `https://${values.uiDomain}/${values.entryPath}`
 
 /** The values of a deployment's file, checked. Throws with a message meant for the terminal */
-export function readValues(env: Record<string, string>, file = LOCAL): DeployValues {
+export function readValues(env: Record<string, string>, file: string): DeployValues {
   const suffix = readSuffix(file, env)
   // the hostnames first: they are what a person has to decide, the rest setup fills in
-  const { uiDomain, ingestDomain } = readDomains(env)
+  const { uiDomain, ingestDomain } = readDomains(env, file)
   const databaseId = env.DATABASE_ID ?? ''
-  if (!databaseId || databaseId === PLACEHOLDER) throw new Error(`DATABASE_ID is not set in ${file}. For a first deployment, run \`make setup\`: it creates the database and fills it in`)
+  if (!databaseId || databaseId === PLACEHOLDER) throw new Error(`DATABASE_ID is not set in ${file}. For a first deployment, run \`make setup DEPLOY_ENV=${file}\`: it creates the database and fills it in`)
   if (!UUID.test(databaseId)) throw new Error(`DATABASE_ID in ${file} does not look like a D1 database id`)
 
   // Without it the UI would answer at its bare hostname, to anyone who comes across the name
   const entryPath = env.ENTRY_PATH ?? ''
-  if (!entryPath) throw new Error(`ENTRY_PATH is not set in ${file}. \`make setup\` writes a new one and carries on from where a deployment is; or put a name of your own there that nobody would guess`)
+  if (!entryPath) throw new Error(`ENTRY_PATH is not set in ${file}. \`make setup DEPLOY_ENV=${file}\` writes a new one and carries on from where a deployment is; or put a name of your own there that nobody would guess`)
   if (!isEntryPath(entryPath)) throw new Error(`ENTRY_PATH in ${file} must be 8 to 64 letters, digits, dashes and underscores: it is one piece of an address, https://<UI_DOMAIN>/<ENTRY_PATH>`)
 
   // The same for the receiver, which would otherwise take requests from anyone at /alerts
   const ingestPath = env.INGEST_PATH ?? ''
-  if (!ingestPath) throw new Error(`INGEST_PATH is not set in ${file}. \`make setup\` writes a new one and carries on from where a deployment is; or put a name of your own there that nobody would guess. Hosts that already send alerts need the new address afterwards`)
+  if (!ingestPath) throw new Error(`INGEST_PATH is not set in ${file}. \`make setup DEPLOY_ENV=${file}\` writes a new one and carries on from where a deployment is; or put a name of your own there that nobody would guess. Hosts that already send alerts need the new address afterwards`)
   if (!isEntryPath(ingestPath)) throw new Error(`INGEST_PATH in ${file} must be 8 to 64 letters, digits, dashes and underscores: it is one piece of an address, https://<INGEST_DOMAIN>/<INGEST_PATH>/alerts`)
 
   // The receiver falls back to its default for a setting it cannot read, which would hide a typing
@@ -210,7 +225,7 @@ const EMAIL_ADDRESS = /^[^\s@<>(),;:"\\[\]]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\
  * Email notifications: on with both addresses, off with neither. Read on its own by
  * scripts/setup.ts, which makes the queue they need
  */
-export function readNotify(env: Record<string, string>, file = LOCAL): DeployValues['notify'] {
+export function readNotify(env: Record<string, string>, file: string): DeployValues['notify'] {
   const from = env.NOTIFY_FROM ?? ''
   const to = env.NOTIFY_TO ?? ''
   if (!from && !to) return undefined
@@ -331,8 +346,8 @@ function readTemplate(path: string): WranglerConfig {
   return Bun.JSONC.parse(readFileSync(resolve(ROOT, path), 'utf8')) as WranglerConfig
 }
 
-function readLocal(): Record<string, string> {
-  return parseEnv(readFileSync(resolve(ROOT, LOCAL), 'utf8'))
+function readFile(file: string): Record<string, string> {
+  return parseEnv(readFileSync(resolve(ROOT, file), 'utf8'))
 }
 
 /** The names a deployment has in the account: the committed ones, plus the suffix */
@@ -349,26 +364,26 @@ export function deploymentNames(suffix: string | undefined): { ui: string; inges
 /** The name a deployment's database is created with: the committed one, plus the suffix */
 export const databaseName = (suffix: string | undefined) => deploymentNames(suffix).database
 
-function check(): DeployValues {
+function check(file: string): DeployValues {
   for (const path of [UI_TEMPLATE, INGEST_TEMPLATE]) {
     const found = leak(readTemplate(path))
-    if (found) throw new Error(`${path} has ${found}. That file is committed: move the value to ${LOCAL} and put the example back`)
+    if (found) throw new Error(`${path} has ${found}. That file is committed: move the value to ${file} and put the example back`)
   }
-  suffixOf(LOCAL)
-  if (!existsSync(resolve(ROOT, LOCAL))) throw new Error(`${LOCAL} is missing. For a first deployment, run \`make setup\`: it writes the file and says what to put in it`)
-  const env = readLocal()
-  const values = readValues(env)
-  const shared = sharedWith(LOCAL, env, otherDeployments(LOCAL, readdirSync(ROOT), (name) => readFileSync(resolve(ROOT, name), 'utf8')))
+  suffixOf(file)
+  if (!existsSync(resolve(ROOT, file))) throw new Error(`${file} is missing. For a new deployment, run \`make setup DEPLOY_ENV=${file}\`: it writes the file and says what to put in it`)
+  const env = readFile(file)
+  const values = readValues(env, file)
+  const shared = sharedWith(file, env, otherDeployments(file, readdirSync(ROOT), (name) => readFileSync(resolve(ROOT, name), 'utf8')))
   if (shared) throw new Error(shared)
   return values
 }
 
 /** A line of an older file that is no longer read, said once so that it does not sit there misleading */
-function noteOldLines() {
-  const env = readLocal()
-  if (env.INGEST_URL) console.log(`note: INGEST_URL in ${LOCAL} is no longer read. The receiver's address is https://<INGEST_DOMAIN>/<INGEST_PATH>/alerts; the line can go`)
+function noteOldLines(file: string) {
+  const env = readFile(file)
+  if (env.INGEST_URL) console.log(`note: INGEST_URL in ${file} is no longer read. The receiver's address is https://<INGEST_DOMAIN>/<INGEST_PATH>/alerts; the line can go`)
   // one that says what the file's name says (readSuffix stops at one that does not)
-  if (env.NAME_SUFFIX) console.log(`note: NAME_SUFFIX in ${LOCAL} is no longer read. The file's name gives the suffix; the line can go`)
+  if (env.NAME_SUFFIX) console.log(`note: NAME_SUFFIX in ${file} is no longer read. The file's name gives the suffix; the line can go`)
 }
 
 function write(path: string, config: WranglerConfig) {
@@ -378,34 +393,38 @@ function write(path: string, config: WranglerConfig) {
 if (import.meta.main) {
   const command = process.argv[2]
   try {
+    // every command but `built` is about one deployment, and is told which
+    let chosen: string | undefined
+    const file = () => (chosen ??= deployFile(process.env.DEPLOY_ENV, readdirSync(ROOT), process.env.MAKE_GOAL))
     if (command === 'check') {
-      check()
-      noteOldLines()
+      check(file())
+      noteOldLines(file())
     } else if (command === 'configs') {
-      const values = check()
-      noteOldLines()
+      const values = check(file())
+      noteOldLines(file())
       const ui = applyValues(readTemplate(UI_TEMPLATE), values, 'ui')
       const ingest = applyValues(readTemplate(INGEST_TEMPLATE), values, 'ingest')
       // Said every time: with more than one deployment, this is how to see which one is about to change
       // (the entry path is left out: this line ends up in scrollback and in pasted logs)
       // (and the addresses of email notifications: whether they are on is enough here)
       const notify = values.notify ? ', email notifications on' : ''
-      console.log(`${LOCAL}: ${ui.name} at ${values.uiDomain}, ${ingest.name} at ${values.ingestDomain}, database ${ingest.d1_databases?.[0]?.database_name}${notify}`)
+      console.log(`${file()}: ${ui.name} at ${values.uiDomain}, ${ingest.name} at ${values.ingestDomain}, database ${ingest.d1_databases?.[0]?.database_name}${notify}`)
       write(UI_DEPLOY, ui)
       write(INGEST_DEPLOY, ingest)
     } else if (command === 'entry') {
-      const values = check()
+      const values = check(file())
       console.log(`sign in:        ${entryUrl(values)}`)
       console.log(`httpdog POSTs:  ${ingestUrl(values)}`)
     } else if (command === 'receiver-url') {
-      console.log(ingestUrl(check()))
+      console.log(ingestUrl(check(file())))
     } else if (command === 'database-name') {
-      console.log(databaseName(readSuffix(LOCAL, existsSync(resolve(ROOT, LOCAL)) ? readLocal() : {})))
+      const named = file()
+      console.log(databaseName(readSuffix(named, existsSync(resolve(ROOT, named)) ? readFile(named) : {})))
     } else if (command === 'built') {
       if (!existsSync(resolve(ROOT, UI_BUILT))) throw new Error(`${UI_BUILT} is missing: \`nuxt build\` has not run`)
       write(UI_BUILT, behindTheDoor(JSON.parse(readFileSync(resolve(ROOT, UI_BUILT), 'utf8')) as WranglerConfig))
     } else if (command === 'ui') {
-      const values = check()
+      const values = check(file())
       if (!existsSync(resolve(ROOT, UI_BUILT))) throw new Error(`${UI_BUILT} is missing: build the UI first (make deploy-ui does both)`)
       const built = JSON.parse(readFileSync(resolve(ROOT, UI_BUILT), 'utf8')) as WranglerConfig
       // again here, so that a config built some other way is not uploaded with its files in the open
