@@ -4,9 +4,17 @@ Notable changes in each version. A version is a tag on `main`, such as `v0.1.0`,
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-01
+
+Email notifications no longer stop after alerts are deleted. To update: `git pull`, `make deploy DEPLOY=first`. wrangler asks before it applies the new migration, which copies the alerts table once; nothing else about a deployment changes.
+
 ### Fixed
 
 - **Email notifications no longer stop after alerts are deleted.** A new alert took the number of a deleted one, so once the newest alerts were gone, by hand or by the daily clean-up emptying the table of a deployment that had nothing for longer than it keeps alerts, the next ones were taken for alerts already emailed and nothing was sent. The alert list open in a browser missed them the same way until it was reloaded, and a link in an older email could open another alert. An alert's number is now never used again. `make deploy` applies the change, a migration that copies the alerts table once; a deployment that has stopped sending emails for this reason sends them again from the next alert.
+
+### Changed
+
+- Nuxt 4.7.0, which brings Nitro 2.14.0, and newer versions of five other packages. The door was checked again with them: without the cookie, pages, files and API calls all still answer `404 not found`.
 
 ## [0.3.1] - 2026-12-01
 
@@ -91,7 +99,8 @@ The first numbered release.
 - **More than one deployment in an account**, each from an env file of its own.
 - **Retention.** Alerts are kept 365 days by default; `RETENTION_DAYS` changes it.
 
-[Unreleased]: https://github.com/guanting112/httpdog-house/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/guanting112/httpdog-house/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/guanting112/httpdog-house/releases/tag/v0.3.2
 [0.3.1]: https://github.com/guanting112/httpdog-house/releases/tag/v0.3.1
 [0.3.0]: https://github.com/guanting112/httpdog-house/releases/tag/v0.3.0
 [0.2.0]: https://github.com/guanting112/httpdog-house/releases/tag/v0.2.0
