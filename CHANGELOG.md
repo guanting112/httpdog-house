@@ -4,6 +4,10 @@ Notable changes in each version. A version is a tag on `main`, such as `v0.1.0`,
 
 ## [Unreleased]
 
+### Fixed
+
+- **Email notifications no longer stop after alerts are deleted.** A new alert took the number of a deleted one, so once the newest alerts were gone, by hand or by the daily clean-up emptying the table of a deployment that had nothing for longer than it keeps alerts, the next ones were taken for alerts already emailed and nothing was sent. The alert list open in a browser missed them the same way until it was reloaded, and a link in an older email could open another alert. An alert's number is now never used again. `make deploy` applies the change, a migration that copies the alerts table once; a deployment that has stopped sending emails for this reason sends them again from the next alert.
+
 ## [0.3.1] - 2026-12-01
 
 Notification emails get a layout. To update: `git pull`, `make deploy DEPLOY=first`. Nothing else about a deployment changes.
