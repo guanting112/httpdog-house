@@ -508,7 +508,7 @@ describe('fuzz: the text of a notification email', () => {
   test('whatever the names, the subject is one line of at most SUBJECT_MAX characters, and the text has nothing invisible but its line breaks', () => {
     fc.assert(
       fc.property(fc.array(group, { maxLength: GROUPS_SHOWN + 10 }), fc.integer({ min: 0, max: 4_000_000_000 }), (groups, from) => {
-        const { subject, text } = composeDigest({ groups, from, to: from + 60, latestId: 1 }, 'https://alerts.example.com')
+        const { subject, text, html } = composeDigest({ groups, from, to: from + 60, latestId: 1 }, 'https://alerts.example.com')
         expect(INVISIBLE.test(subject)).toBe(false)
         expect(LONE_SURROGATE.test(subject)).toBe(false)
         expect([...subject].length).toBeLessThanOrEqual(SUBJECT_MAX)
@@ -516,6 +516,26 @@ describe('fuzz: the text of a notification email', () => {
         expect(LONE_SURROGATE.test(text)).toBe(false)
         // however many instances and rules: the list stops, and says how many more there were
         expect(text.split('\n').length).toBeLessThanOrEqual(GROUPS_SHOWN + 10)
+        expect(INVISIBLE.test(html.replaceAll('\n', ''))).toBe(false)
+        expect(LONE_SURROGATE.test(html)).toBe(false)
+      }),
+    )
+  })
+
+  test('whatever the names, the HTML has the tags, the attributes and the links of the same email with plain names, and no others', () => {
+    // What is left of the HTML once the text between its tags is taken out: every tag with its
+    // attributes, in order. A name that got out of its cell would add to it or change it
+    const markup = (html: string) => html.match(/<[^>]*>/g)!.join('')
+    fc.assert(
+      fc.property(fc.array(group, { minLength: 1, maxLength: GROUPS_SHOWN + 10 }), (groups) => {
+        const digest = { groups, from: 1_795_000_000, to: 1_795_000_060, latestId: 1 }
+        const plain = { ...digest, groups: groups.map((g) => ({ ...g, instance: 'web-01', rule: 'env-probe' })) }
+        const { html } = composeDigest(digest, 'https://alerts.example.com')
+        const expected = composeDigest(plain, 'https://alerts.example.com').html
+        expect(markup(html)).toBe(markup(expected))
+        // nothing of a name is read as HTML: it adds no "<" and no ">", and every "&" starts a number
+        for (const mark of ['<', '>']) expect(html.split(mark).length).toBe(expected.split(mark).length)
+        expect(/&(?!#\d+;)/.test(html)).toBe(false)
       }),
     )
   })

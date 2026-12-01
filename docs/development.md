@@ -37,7 +37,7 @@ The alerts page shows them within a few seconds, without a reload. Send one with
 | `wrangler.jsonc` | The UI's Worker, with example values. `nuxt build` merges it into `.output/server/wrangler.json` |
 | `server/api/` | The UI's API. `auth/` is sign-in, `admin/` needs an admin |
 | `server/middleware/` | `01.door.ts`: the door. `guard.ts`: who may call what |
-| `server/notify/`, `server/plugins/notify.ts` | Email notifications: what is new and whether it is time (`digest.ts`), the text of an email (`message.ts`), and the plugin that runs them. `server/notify/` uses no automatic imports, so the tests can load it |
+| `server/notify/`, `server/plugins/notify.ts` | Email notifications: what is new and whether it is time (`digest.ts`), an email's text and HTML (`message.ts`), and the plugin that runs them. `server/notify/` uses no automatic imports, so the tests can load it |
 | `server/plugins/page-headers.ts` | The Content-Security-Policy of the pages |
 | `server/utils/` | Sessions, passwords, input checks |
 | `shared/` | Code both Workers use: `crypto.ts`, `instances.ts`, the types in `api.ts`. `door.ts` is here because the scripts use it too |
@@ -87,7 +87,7 @@ The alerts page shows them within a few seconds, without a reload. Send one with
 **By the tests**
 
 - **`make check`**: the type checks and the tests. The unit tests cover the signature (httpdog's own test vector), encryption, passwords, patterns, the door, the receiver and email notifications against the real schema, the generated configs, and the steps of `make setup` against an account that exists only in the test.
-- **Fuzzing**: the properties in `test/fuzz.test.ts`, each tried with 200 inputs in `make check` and 20,000 in `make fuzz`. They cover the receiver (nothing unsigned is stored, nothing is answered with an error), signatures, encryption, instance patterns, the text of a page and of an email, and a deployment's file. The first runs found three bugs, since fixed.
+- **Fuzzing**: the properties in `test/fuzz.test.ts`, each tried with 200 inputs in `make check` and 20,000 in `make fuzz`. They cover the receiver (nothing unsigned is stored, nothing is answered with an error), signatures, encryption, instance patterns, the text of a page, the text and the HTML of an email, and a deployment's file. The first runs found three bugs, since fixed.
 - **On GitHub**, on every push: `check.yml`, `fuzz.yml` (5,000 inputs per property), `codeql.yml`, which has reported no alert, and `scorecard.yml`.
 
 **On one machine** (macOS, wrangler 4.163.0, both Workers in wrangler's local runtime)

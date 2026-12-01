@@ -4,6 +4,14 @@ Notable changes in each version. A version is a tag on `main`, such as `v0.1.0`,
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-01
+
+Notification emails get a layout. To update: `git pull`, `make deploy DEPLOY=first`. Nothing else about a deployment changes.
+
+### Changed
+
+- Notification emails are laid out: the number of alerts, a table of instances and rules, and a button to the newest alert, in the pages' colours and in light or dark as the mail program is set. The plain text is still in the email, for the mail programs that show it, and says the same. Opening an email fetches nothing: it has no image and no font.
+
 ## [0.3.0] - 2026-12-01
 
 Email notifications, and a deployment is named on every command, hence 0.3.0: `make deploy DEPLOY=first` where `make deploy` was, and `deploy.local.env` becomes `deploy.first.env`. To update: `git pull`, `mv deploy.local.env deploy.first.env`, `make deploy DEPLOY=first`. The deployed Workers behave as in 0.2.0 until notifications are turned on.
@@ -79,7 +87,8 @@ The first numbered release.
 - **More than one deployment in an account**, each from an env file of its own.
 - **Retention.** Alerts are kept 365 days by default; `RETENTION_DAYS` changes it.
 
-[Unreleased]: https://github.com/guanting112/httpdog-house/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/guanting112/httpdog-house/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/guanting112/httpdog-house/releases/tag/v0.3.1
 [0.3.0]: https://github.com/guanting112/httpdog-house/releases/tag/v0.3.0
 [0.2.0]: https://github.com/guanting112/httpdog-house/releases/tag/v0.2.0
 [0.1.2]: https://github.com/guanting112/httpdog-house/releases/tag/v0.1.2

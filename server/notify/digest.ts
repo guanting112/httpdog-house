@@ -100,7 +100,7 @@ export async function runDigest(env: NotifyEnv, now: number): Promise<DigestOutc
     return 'nothing new'
   }
 
-  const { subject, text } = composeDigest(
+  const { subject, text, html } = composeDigest(
     {
       groups: results.map(({ instance, rule, count }) => ({ instance, rule, count })),
       from: Math.min(...results.map((group) => group.first_at)),
@@ -111,7 +111,8 @@ export async function runDigest(env: NotifyEnv, now: number): Promise<DigestOutc
   )
   const alerts = results.reduce((sum, group) => sum + group.count, 0)
   try {
-    await env.EMAIL.send({ from: env.NOTIFY_FROM, to: env.NOTIFY_TO, subject, text })
+    // both bodies in one email: a mail program shows the HTML, or the text where it is set to
+    await env.EMAIL.send({ from: env.NOTIFY_FROM, to: env.NOTIFY_TO, subject, text, html })
   } catch (error) {
     // The alerts stay where they were: the next run after the gap tries again, them and any newer.
     // The reason is Email Service's, such as E_SENDER_NOT_VERIFIED or E_DAILY_LIMIT_EXCEEDED
