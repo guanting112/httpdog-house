@@ -105,4 +105,5 @@ The alerts page shows them within a few seconds, without a reload. Send one with
 - **The receiver, from outside**: `/`, `/alerts`, `/health` and a wrong path answered `404 not found`; at its address `/health` answered `200`.
 - **`/robots.txt` is the exception**: this zone serves a robots.txt of Cloudflare's own on both hostnames. See [the sign-in address](deploying.md#the-sign-in-address).
 - **Email notifications**: a test alert sent to the deployed receiver arrived as an email, and Gmail showed its HTML layout.
+- **The migration that remakes the alerts table** (`0003_alert_ids.sql`), on a deployment whose emails had stopped after its alerts were deleted: `make deploy` applied it to the D1 database. Afterwards the table numbers alerts with `AUTOINCREMENT`, its counter is not below the newest alert, and an alert sent after that arrived as an email.
 - **Not checked**: the free plan, the sign-in rate limiter, the daily clean-up, a second deployment, an email that Email Service refuses, and the email in mail programs other than Gmail.
