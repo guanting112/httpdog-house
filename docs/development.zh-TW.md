@@ -104,5 +104,5 @@ HTTPDOG_WEBHOOK_URL=http://127.0.0.1:8788/alerts HTTPDOG_WEBHOOK_SECRET=<那組 
 - **從外面看門**:沒有 cookie 時,`/`、`/login`、API、檔案和錯的入口路徑得到的都是完全相同的 `404 not found`。入口網址回的是導向 `/login` 的重新導向,以及一個 `HttpOnly`、`Secure` 的 cookie;帶著它之後,一切都會回應。
 - **從外面看接收端**:`/`、`/alerts`、`/health` 和錯的路徑都回 `404 not found`;在它的位址上,`/health` 回 `200`。
 - **`/robots.txt` 是例外**:這個網域有 Cloudflare 自己提供的 robots.txt,兩個主機名稱都會回那一份。見[登入網址](deploying.zh-TW.md#登入網址)。
-- **Email 通知**:送到正式接收端的測試告警有寄成一封信送達。
-- **沒有驗證**:免費方案、登入的速率限制、每日清理、第二套部署,以及被 Email Service 拒絕的信。
+- **Email 通知**:送到正式接收端的測試告警有寄成一封信送達,在 Gmail 裡顯示的是 HTML 排版。
+- **沒有驗證**:免費方案、登入的速率限制、每日清理、第二套部署、被 Email Service 拒絕的信,以及 Gmail 以外的郵件程式裡的信。
