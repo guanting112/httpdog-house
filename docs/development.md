@@ -104,5 +104,5 @@ The alerts page shows them within a few seconds, without a reload. Send one with
 - **The door, from outside**: without the cookie, `/`, `/login`, an API call, a file and a wrong entry path all got the same `404 not found`, byte for byte. The entry address answered with a redirect to `/login` and an `HttpOnly`, `Secure` cookie; with it, everything answered.
 - **The receiver, from outside**: `/`, `/alerts`, `/health` and a wrong path answered `404 not found`; at its address `/health` answered `200`.
 - **`/robots.txt` is the exception**: this zone serves a robots.txt of Cloudflare's own on both hostnames. See [the sign-in address](deploying.md#the-sign-in-address).
-- **Email notifications**: a test alert sent to the deployed receiver arrived as an email.
-- **Not checked**: the free plan, the sign-in rate limiter, the daily clean-up, a second deployment, and an email that Email Service refuses.
+- **Email notifications**: a test alert sent to the deployed receiver arrived as an email, and Gmail showed its HTML layout.
+- **Not checked**: the free plan, the sign-in rate limiter, the daily clean-up, a second deployment, an email that Email Service refuses, and the email in mail programs other than Gmail.
