@@ -531,10 +531,10 @@ describe('fuzz: the text of a notification email', () => {
         const digest = { groups, from: 1_795_000_000, to: 1_795_000_060, latestId: 1 }
         const plain = { ...digest, groups: groups.map((g) => ({ ...g, instance: 'web-01', rule: 'env-probe' })) }
         const { html } = composeDigest(digest, 'https://alerts.example.com')
-        expect(markup(html)).toBe(markup(composeDigest(plain, 'https://alerts.example.com').html))
-        // nothing of a name is read as HTML: no "<" or ">" but the tags', and every "&" starts a number
-        const between = html.replace(/<[^>]*>/g, '')
-        expect(/[<>]/.test(between)).toBe(false)
+        const expected = composeDigest(plain, 'https://alerts.example.com').html
+        expect(markup(html)).toBe(markup(expected))
+        // nothing of a name is read as HTML: it adds no "<" and no ">", and every "&" starts a number
+        for (const mark of ['<', '>']) expect(html.split(mark).length).toBe(expected.split(mark).length)
         expect(/&(?!#\d+;)/.test(html)).toBe(false)
       }),
     )
