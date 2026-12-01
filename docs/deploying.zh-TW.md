@@ -135,7 +135,7 @@ The newest: https://alerts.example.com/alerts/18342
 All alerts: https://alerts.example.com/
 ```
 
-信裡有數量、名稱、時間和連結:絕不會有請求的內容,也沒有登入網址的路徑。原因見[如何運作](how-it-works.zh-TW.md#email-通知)。
+上面是純文字的版本。郵件程式顯示的是同樣內容的 HTML 排版:總數、instance 與規則的表格,以及開啟最新一則告警的按鈕。信裡有數量、名稱、時間和連結:絕不會有請求的內容,也沒有登入網址的路徑。原因見[如何運作](how-it-works.zh-TW.md#email-通知)。
 
 寄信的是 Cloudflare 的 Email Service,它的寄信功能目前是 beta。先在 Cloudflare 後台的 **Compute > Email Service** 做兩件事:
 

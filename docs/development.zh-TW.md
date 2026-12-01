@@ -37,7 +37,7 @@ HTTPDOG_WEBHOOK_URL=http://127.0.0.1:8788/alerts HTTPDOG_WEBHOOK_SECRET=<那組 
 | `wrangler.jsonc` | 介面的 Worker,裡面是範例值。`nuxt build` 會把它合併到 `.output/server/wrangler.json` |
 | `server/api/` | 介面的 API。`auth/` 是登入,`admin/` 需要 admin |
 | `server/middleware/` | `01.door.ts`:門。`guard.ts`:誰可以呼叫什麼 |
-| `server/notify/`、`server/plugins/notify.ts` | Email 通知:有哪些新告警、是不是該寄了(`digest.ts`)、信件內容(`message.ts`),以及執行它們的 plugin。`server/notify/` 不用自動匯入,所以測試可以直接載入 |
+| `server/notify/`、`server/plugins/notify.ts` | Email 通知:有哪些新告警、是不是該寄了(`digest.ts`)、信件的純文字與 HTML(`message.ts`),以及執行它們的 plugin。`server/notify/` 不用自動匯入,所以測試可以直接載入 |
 | `server/plugins/page-headers.ts` | 頁面的 Content-Security-Policy |
 | `server/utils/` | Session、密碼、輸入檢查 |
 | `shared/` | 兩個 Worker 共用的程式:`crypto.ts`、`instances.ts`、`api.ts` 裡的型別。`door.ts` 放在這裡是因為腳本也會用到 |
@@ -87,7 +87,7 @@ HTTPDOG_WEBHOOK_URL=http://127.0.0.1:8788/alerts HTTPDOG_WEBHOOK_SECRET=<那組 
 **測試**
 
 - **`make check`**:型別檢查與測試。單元測試涵蓋簽章(httpdog 自己的測試向量)、加密、密碼、樣式比對、門、用真的資料表結構測接收端與 Email 通知、產生出來的設定檔,以及 `make setup` 的每一步(對象是只存在於測試裡的帳號)。
-- **Fuzzing**:`test/fuzz.test.ts` 裡的性質,在 `make check` 中每個用 200 組輸入去試,在 `make fuzz` 中是 20,000 組。範圍包括接收端(沒有簽章的請求不會被存下來、不會得到錯誤回應)、簽章、加密、instance 樣式、頁面與信件上的文字,以及部署的檔案。最初幾次執行找到三個問題,都已修正。
+- **Fuzzing**:`test/fuzz.test.ts` 裡的性質,在 `make check` 中每個用 200 組輸入去試,在 `make fuzz` 中是 20,000 組。範圍包括接收端(沒有簽章的請求不會被存下來、不會得到錯誤回應)、簽章、加密、instance 樣式、頁面上的文字、信件的純文字與 HTML,以及部署的檔案。最初幾次執行找到三個問題,都已修正。
 - **在 GitHub 上**,每次 push 都執行:`check.yml`、`fuzz.yml`(每個性質 5,000 組輸入)、`codeql.yml`(沒有回報過任何問題)與 `scorecard.yml`。
 
 **在一台機器上**(macOS、wrangler 4.163.0,兩個 Worker 都跑在 wrangler 的本機執行環境裡)

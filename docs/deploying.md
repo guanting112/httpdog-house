@@ -135,7 +135,7 @@ The newest: https://alerts.example.com/alerts/18342
 All alerts: https://alerts.example.com/
 ```
 
-It has counts, names, times and links: never what the requests held, and not the entry path. [How it works](how-it-works.md#email-notifications) says why.
+That is its plain text. A mail program shows the same laid out as HTML: the number, a table of instances and rules, and a button to the newest alert. It has counts, names, times and links: never what the requests held, and not the entry path. [How it works](how-it-works.md#email-notifications) says why.
 
 Cloudflare's Email Service sends them; its sending is in beta. Two things come first, in the Cloudflare dashboard under **Compute > Email Service**:
 
