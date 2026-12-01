@@ -66,9 +66,10 @@ The answer never says which check failed; the reason is on the **rejected** page
 
 ## What is stored, and for how long
 
-Tables are in `migrations/0001_init.sql`.
+Tables are in `migrations/`.
 
 - **Alerts** keep the request body exactly as it was signed, plus the fields the list shows and filters by.
+- **An alert's number is never used again**, even after the alert is deleted, so a link in an email opens the same alert for as long as it is kept, and email notifications never take a new alert for one already told about.
 - **The same alert sent twice is stored once.** httpdog sends again when the answer to an attempt does not reach it in time. The body is the same, so the second arrival only raises a counter, shown as "sent 2 times".
 - **Roll-ups.** The receiver keeps two small tables of counts (per instance and rule, and per hour). The numbers on the alerts and instances pages are read from these, never by counting alerts.
 - **Rejected requests** keep the reason, the claimed instance and the address, never the body. Only the newest 500 are kept, and they are recorded at a limited rate (a burst of 12, then one every 10 seconds per running copy of the Worker), so a stranger hammering the receiver cannot fill the database.

@@ -180,6 +180,19 @@ describe('the digest', () => {
     expect(sent[0]!.subject).toBe('[httpdog-house] 2 new alerts: web-01')
   })
 
+  test('after the alerts are deleted, every one of them, the next is still told about', async () => {
+    await runDigest(env, T)
+    addAlert(T + 1)
+    addAlert(T + 1)
+    expect(await runDigest(env, T + 2)).toBe('sent')
+    // by hand, or by the daily clean-up after a deployment has had nothing for longer than it keeps alerts
+    db.sqlite.run('DELETE FROM alerts')
+    const next = addAlert(T + 100)
+    expect(next).toBeGreaterThan(state()!.last_alert_id)
+    expect(await runDigest(env, T + 101)).toBe('sent')
+    expect(sent[1]!.subject).toBe('[httpdog-house] 1 new alert: web-01')
+  })
+
   test('many instances and rules are listed up to a limit, and the rest summed up in one line', async () => {
     await runDigest(env, T)
     for (let i = 0; i < GROUPS_SHOWN + 5; i++) {

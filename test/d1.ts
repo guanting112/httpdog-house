@@ -49,13 +49,28 @@ export interface TestDb {
   sqlite: Database
 }
 
+/**
+ * Applies the migrations in order: all of them, or those after the file named `after` and up to
+ * and including the one named `upTo`, as `wrangler d1 migrations apply` would on a database that
+ * has had some of them
+ */
+export function applyMigrations(sqlite: Database, range: { after?: string; upTo?: string } = {}): void {
+  const files = readdirSync(MIGRATIONS)
+    .filter((file) => file.endsWith('.sql'))
+    .sort()
+  for (const name of [range.after, range.upTo]) {
+    if (name !== undefined && !files.includes(name)) throw new Error(`no migration named ${name}`)
+  }
+  const first = range.after === undefined ? 0 : files.indexOf(range.after) + 1
+  const last = range.upTo === undefined ? files.length - 1 : files.indexOf(range.upTo)
+  for (const file of files.slice(first, last + 1)) sqlite.run(readFileSync(join(MIGRATIONS, file), 'utf8'))
+}
+
 export function createTestDb(): TestDb {
   const sqlite = new Database(':memory:')
   // D1 enforces foreign keys
   sqlite.run('PRAGMA foreign_keys = ON')
-  for (const file of readdirSync(MIGRATIONS).sort()) {
-    if (file.endsWith('.sql')) sqlite.run(readFileSync(join(MIGRATIONS, file), 'utf8'))
-  }
+  applyMigrations(sqlite)
   const d1 = {
     prepare: (sql: string) => new Statement(sqlite, sql),
     // D1 runs a batch as one transaction: all of it happens or none of it
