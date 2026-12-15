@@ -14,18 +14,18 @@
     "test": "bun test"
   },
   "dependencies": {
-    "@fontsource/ubuntu-mono": "^5.3.0",
-    "nuxt": "^4.7.0",
-    "vue": "^3.5.46",
-    "vue-router": "^5.4.0"
+    "@fontsource/ubuntu-mono": "^5.3.1",
+    "nuxt": "^4.7.1",
+    "vue": "^3.5.47",
+    "vue-router": "^5.6.1"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20261124.1",
+    "@cloudflare/workers-types": "^5.20261207.1",
     "@types/bun": "^1.4.5",
     "fast-check": "^4.11.0",
     "typescript": "^5.9.3",
-    "vue-tsc": "^3.3.14",
-    "wrangler": "4.167.0"
+    "vue-tsc": "^3.4.1",
+    "wrangler": "4.171.1"
   },
   "overrides": {
     "minimatch": "^11.0.1"
